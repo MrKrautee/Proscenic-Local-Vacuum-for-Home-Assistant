@@ -26,6 +26,7 @@ from .const import (
     DEFAULT_POLL_INTERVAL,
     DEFAULT_PROTOCOL_VERSION,
     DOMAIN,
+    DPS_COMMAND_TRANS,
     DPS_LOCATION,
     DPS_MODE_COMMAND,
     DPS_PAUSE,
@@ -36,6 +37,7 @@ from .const import (
     MODE_SMART,
 )
 from .device import async_scan_lan, create_device, fetch_status
+from .protocol import build_room_clean_command
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -181,6 +183,17 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_send_command(
             self._send_multi_value,
             {DPS_START_CLEAN: True, DPS_MODE_COMMAND: MODE_SMART},
+        )
+
+    async def async_clean_rooms(self, room_ids: list[int], passes: int = 1) -> None:
+        """Start cleaning the given rooms.
+
+        Raises:
+            ValueError: If the room ids or passes are out of range.
+        """
+        command = build_room_clean_command(room_ids, passes)
+        await self._async_send_command(
+            self._send_single_value, DPS_COMMAND_TRANS, command
         )
 
     async def async_pause(self) -> None:

@@ -38,7 +38,7 @@ DPS_SUCTION: Final = "9"          # string - Suction power level
 
 # Position & Navigation
 DPS_DUSTBIN: Final = "10"         # string - Dustbin status
-DPS_POSITION_DATA: Final = "15"   # base64 - Position/map data
+DPS_COMMAND_TRANS: Final = "15"   # base64 - Raw sweeper frames (room cleaning, reports)
 DPS_LOCATION: Final = "132"       # string - Current location
 
 # Device Info
@@ -58,6 +58,7 @@ STATUS_SLEEP: Final = "sleep"
 STATUS_STANDBY: Final = "standby"
 STATUS_PAUSED: Final = "paused"
 STATUS_SMART: Final = "smart"
+STATUS_SELECT_ROOM: Final = "select_room"
 STATUS_GOTO_CHARGE: Final = "goto_charge"
 STATUS_CHARGING: Final = "charging"
 STATUS_CHARGE_DONE: Final = "charge_done"
