@@ -103,5 +103,21 @@
         "name": "Filter remaining"
       }
     }
+  },
+  "services": {
+    "clean_rooms": {
+      "name": "Clean rooms",
+      "description": "Cleans the selected rooms. Room IDs are the ones the vacuum uses for its saved map.",
+      "fields": {
+        "room_ids": {
+          "name": "Room IDs",
+          "description": "IDs of the rooms to clean, for example 2 and 4."
+        },
+        "passes": {
+          "name": "Passes",
+          "description": "How many times each room is cleaned."
+        }
+      }
+    }
   }
 }

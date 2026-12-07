@@ -1,0 +1,19 @@
+clean_rooms:
+  target:
+    entity:
+      integration: proscenic_local_vacuum
+      domain: vacuum
+  fields:
+    room_ids:
+      required: true
+      example: "[2, 4]"
+      selector:
+        text:
+          multiple: true
+    passes:
+      default: 1
+      selector:
+        number:
+          min: 1
+          max: 3
+          mode: box

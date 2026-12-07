@@ -17,5 +17,10 @@
         "default": "mdi:air-filter"
       }
     }
+  },
+  "services": {
+    "clean_rooms": {
+      "service": "mdi:floor-plan"
+    }
   }
 }

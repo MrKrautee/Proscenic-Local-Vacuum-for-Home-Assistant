@@ -72,6 +72,11 @@ SUCTION_STRONG: Final = "strong"
 MODE_SMART: Final = "smart"
 MODE_GOTO_CHARGE: Final = "goto_charge"
 
+# Room cleaning service / send_command
+SERVICE_CLEAN_ROOMS: Final = "clean_rooms"
+ATTR_ROOM_IDS: Final = "room_ids"
+ATTR_PASSES: Final = "passes"
+
 # Fan speed mapping for Home Assistant
 FAN_SPEEDS: Final = [SUCTION_GENTLE, SUCTION_NORMAL, SUCTION_STRONG]
 
