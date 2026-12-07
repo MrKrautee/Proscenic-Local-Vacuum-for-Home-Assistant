@@ -21,6 +21,9 @@
   "services": {
     "clean_rooms": {
       "service": "mdi:floor-plan"
+    },
+    "clean_zone": {
+      "service": "mdi:selection-drag"
     }
   }
 }

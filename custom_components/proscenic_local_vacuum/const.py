@@ -12,6 +12,7 @@ CONF_MAC: Final = "mac"
 CONF_PROTOCOL_VERSION: Final = "protocol_version"
 CONF_POLL_INTERVAL: Final = "poll_interval"
 CONF_ROOMS: Final = "rooms"
+CONF_ZONES: Final = "zones"
 
 # Default values
 DEFAULT_PROTOCOL_VERSION: Final = 3.3
@@ -60,6 +61,7 @@ STATUS_STANDBY: Final = "standby"
 STATUS_PAUSED: Final = "paused"
 STATUS_SMART: Final = "smart"
 STATUS_SELECT_ROOM: Final = "select_room"
+STATUS_ZONE_CLEAN: Final = "zone_clean"
 STATUS_GOTO_CHARGE: Final = "goto_charge"
 STATUS_CHARGING: Final = "charging"
 STATUS_CHARGE_DONE: Final = "charge_done"
@@ -75,8 +77,11 @@ MODE_GOTO_CHARGE: Final = "goto_charge"
 
 # Room cleaning service / send_command
 SERVICE_CLEAN_ROOMS: Final = "clean_rooms"
+SERVICE_CLEAN_ZONE: Final = "clean_zone"
 ATTR_ROOM_IDS: Final = "room_ids"
 ATTR_PASSES: Final = "passes"
+ATTR_ZONE_ID: Final = "zone_id"
+ATTR_THEN_ZONE_ID: Final = "then_zone_id"
 
 # Fan speed mapping for Home Assistant
 FAN_SPEEDS: Final = [SUCTION_GENTLE, SUCTION_NORMAL, SUCTION_STRONG]

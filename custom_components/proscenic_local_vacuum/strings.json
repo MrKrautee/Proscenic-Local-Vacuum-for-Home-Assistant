@@ -81,16 +81,19 @@
         "title": "Proscenic Options",
         "data": {
           "poll_interval": "Polling Interval (seconds)",
-          "rooms": "Rooms"
+          "rooms": "Rooms",
+          "zones": "Zones"
         },
-        "description": "Rooms listed here get a button on the device page that starts cleaning that room.",
+        "description": "Rooms and zones listed here get a button on the device page that starts cleaning them.",
         "data_description": {
-          "rooms": "One room per line as `ID = Name`, for example `2 = Kitchen`. Room IDs come from the map saved in the Proscenic app."
+          "rooms": "One room per line as `ID = Name`, for example `2 = Kitchen`. Room IDs come from the map saved in the Proscenic app.",
+          "zones": "One saved zone per line as `ID = Name`, for example `1 = Hallway`. Zone IDs come from the zones saved in the Proscenic app."
         }
       }
     },
     "error": {
-      "invalid_rooms": "Invalid room list: {error}"
+      "invalid_rooms": "Invalid room list: {error}",
+      "invalid_zones": "Invalid zone list: {error}"
     }
   },
   "entity": {
@@ -124,6 +127,20 @@
         "passes": {
           "name": "Passes",
           "description": "How many times each room is cleaned."
+        },
+        "then_zone_id": {
+          "name": "Then clean zone",
+          "description": "Optional saved zone to clean right after the rooms, before the vacuum docks."
+        }
+      }
+    },
+    "clean_zone": {
+      "name": "Clean zone",
+      "description": "Cleans a zone saved in the Proscenic app.",
+      "fields": {
+        "zone_id": {
+          "name": "Zone ID",
+          "description": "ID of the saved zone, for example 1."
         }
       }
     }

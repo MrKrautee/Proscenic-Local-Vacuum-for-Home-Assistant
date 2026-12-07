@@ -1,6 +1,7 @@
 """Vacuum entity for Proscenic."""
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 import logging
 from typing import Any
 
@@ -19,8 +20,11 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import (
     ATTR_PASSES,
     ATTR_ROOM_IDS,
+    ATTR_THEN_ZONE_ID,
+    ATTR_ZONE_ID,
     FAN_SPEEDS,
     SERVICE_CLEAN_ROOMS,
+    SERVICE_CLEAN_ZONE,
     STATUS_CHARGE_DONE,
     STATUS_CHARGING,
     STATUS_GOTO_CHARGE,
@@ -28,15 +32,18 @@ from .const import (
     STATUS_SELECT_ROOM,
     STATUS_SLEEP,
     STATUS_SMART,
+    STATUS_ZONE_CLEAN,
 )
 from .coordinator import ProscenicConfigEntry, ProscenicLocalCoordinator
 from .entity import ProscenicLocalEntity
+from .protocol import MAX_BYTE, MAX_ZONE_ID
 
 _LOGGER = logging.getLogger(__name__)
 
 STATUS_TO_ACTIVITY = {
     STATUS_SMART: VacuumActivity.CLEANING,
     STATUS_SELECT_ROOM: VacuumActivity.CLEANING,
+    STATUS_ZONE_CLEAN: VacuumActivity.CLEANING,
     STATUS_PAUSED: VacuumActivity.PAUSED,
     STATUS_GOTO_CHARGE: VacuumActivity.RETURNING,
     STATUS_SLEEP: VacuumActivity.IDLE,
@@ -45,13 +52,19 @@ STATUS_TO_ACTIVITY = {
     # STATUS_STANDBY is not mapped - HA doesn't have a standby state
 }
 
-_BYTE = vol.All(vol.Coerce(int), vol.Range(min=0, max=255))
+_ROOM_ID = vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_BYTE))
+_ZONE_ID = vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_ZONE_ID))
 
 CLEAN_ROOMS_SCHEMA: dict = {
-    vol.Required(ATTR_ROOM_IDS): vol.All(cv.ensure_list, [_BYTE], vol.Length(min=1)),
+    vol.Required(ATTR_ROOM_IDS): vol.All(cv.ensure_list, [_ROOM_ID], vol.Length(min=1)),
     vol.Optional(ATTR_PASSES, default=1): vol.All(
-        vol.Coerce(int), vol.Range(min=1, max=255)
+        vol.Coerce(int), vol.Range(min=1, max=MAX_BYTE)
     ),
+    vol.Optional(ATTR_THEN_ZONE_ID): _ZONE_ID,
+}
+
+CLEAN_ZONE_SCHEMA: dict = {
+    vol.Required(ATTR_ZONE_ID): _ZONE_ID,
 }
 
 
@@ -66,6 +79,9 @@ async def async_setup_entry(
     platform = entity_platform.async_get_current_platform()
     platform.async_register_entity_service(
         SERVICE_CLEAN_ROOMS, CLEAN_ROOMS_SCHEMA, "async_clean_rooms"
+    )
+    platform.async_register_entity_service(
+        SERVICE_CLEAN_ZONE, CLEAN_ZONE_SCHEMA, "async_clean_zone"
     )
 
 
@@ -135,12 +151,17 @@ class ProscenicLocalVacuum(ProscenicLocalEntity, StateVacuumEntity):
             )
         await self.coordinator.async_set_suction(fan_speed)
 
-    async def async_clean_rooms(self, room_ids: list[int], passes: int = 1) -> None:
-        """Clean the given rooms (room ids as used by the Proscenic app's map)."""
-        try:
-            await self.coordinator.async_clean_rooms(room_ids, passes)
-        except ValueError as err:
-            raise ServiceValidationError(str(err)) from err
+    async def async_clean_rooms(
+        self, room_ids: list[int], passes: int = 1, then_zone_id: int | None = None
+    ) -> None:
+        """Clean the given rooms, optionally followed by a saved zone."""
+        await _raise_as_validation_error(
+            self.coordinator.async_clean_rooms(room_ids, passes, then_zone_id)
+        )
+
+    async def async_clean_zone(self, zone_id: int) -> None:
+        """Clean a zone saved in the Proscenic app."""
+        await _raise_as_validation_error(self.coordinator.async_clean_zone(zone_id))
 
     async def async_send_command(
         self,
@@ -148,18 +169,31 @@ class ProscenicLocalVacuum(ProscenicLocalEntity, StateVacuumEntity):
         params: dict[str, Any] | list[Any] | None = None,
         **kwargs: Any,
     ) -> None:
-        """Send a named command; supports clean_rooms with room_ids and passes."""
-        if command != SERVICE_CLEAN_ROOMS:
+        """Send a named command: clean_rooms or clean_zone with their service fields."""
+        commands: dict[str, tuple[dict, Callable[..., Awaitable[None]]]] = {
+            SERVICE_CLEAN_ROOMS: (CLEAN_ROOMS_SCHEMA, self.async_clean_rooms),
+            SERVICE_CLEAN_ZONE: (CLEAN_ZONE_SCHEMA, self.async_clean_zone),
+        }
+        if command not in commands:
             raise ServiceValidationError(
-                f"Unsupported command '{command}'. Supported: {SERVICE_CLEAN_ROOMS}"
+                f"Unsupported command '{command}'. Supported: {', '.join(commands)}"
             )
         if not isinstance(params, dict):
             raise ServiceValidationError(
-                f"'{SERVICE_CLEAN_ROOMS}' needs params like "
-                f"{{'{ATTR_ROOM_IDS}': [2, 4], '{ATTR_PASSES}': 1}}"
+                f"'{command}' needs params as a mapping, for example "
+                f"{{'{ATTR_ROOM_IDS}': [2]}} or {{'{ATTR_ZONE_ID}': 1}}"
             )
+        schema, handler = commands[command]
         try:
-            validated = vol.Schema(CLEAN_ROOMS_SCHEMA)(params)
+            validated = vol.Schema(schema)(params)
         except vol.Invalid as err:
             raise ServiceValidationError(f"Invalid params: {err}") from err
-        await self.async_clean_rooms(validated[ATTR_ROOM_IDS], validated[ATTR_PASSES])
+        await handler(**validated)
+
+
+async def _raise_as_validation_error(command: Awaitable[None]) -> None:
+    """Report out-of-range arguments as a user-facing validation error."""
+    try:
+        await command
+    except ValueError as err:
+        raise ServiceValidationError(str(err)) from err

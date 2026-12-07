@@ -11,7 +11,7 @@ import tinytuya
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -24,6 +24,7 @@ from .const import (
     CONF_POLL_INTERVAL,
     CONF_PROTOCOL_VERSION,
     CONF_ROOMS,
+    CONF_ZONES,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_PROTOCOL_VERSION,
     DOMAIN,
@@ -36,15 +37,23 @@ from .const import (
     DPS_STATUS,
     DPS_SUCTION,
     MODE_SMART,
+    STATUS_GOTO_CHARGE,
+    STATUS_SELECT_ROOM,
 )
 from .device import async_scan_lan, create_device, fetch_status
-from .protocol import build_room_clean_command
-from .rooms import Room, rooms_from_options
+from .map_targets import MapTarget, targets_from_options
+from .protocol import build_room_clean_command, build_zone_clean_command
 
 _LOGGER = logging.getLogger(__name__)
 
 COMMAND_RETRY_DELAY = 0.5  # seconds between retries
 MAX_COMMAND_RETRIES = 3
+
+# Follow-up zone after room cleaning: the vacuum must be caught right when it
+# heads back to the dock, so poll much faster than the regular interval.
+CHAIN_POLL_INTERVAL = 2  # seconds
+CHAIN_START_TIMEOUT = timedelta(minutes=1)
+CHAIN_MAX_DURATION = timedelta(hours=1)
 
 # LAN rediscovery can take up to SCAN_TIME; avoid hammering the network.
 HOST_RESOLVE_COOLDOWN = timedelta(minutes=5)
@@ -59,9 +68,14 @@ def get_poll_interval(entry: ConfigEntry) -> timedelta:
     )
 
 
-def get_rooms(entry: ConfigEntry) -> list[Room]:
+def get_rooms(entry: ConfigEntry) -> list[MapTarget]:
     """Return the rooms configured for an entry."""
-    return rooms_from_options(entry.options.get(CONF_ROOMS))
+    return targets_from_options(entry.options.get(CONF_ROOMS))
+
+
+def get_zones(entry: ConfigEntry) -> list[MapTarget]:
+    """Return the saved zones configured for an entry."""
+    return targets_from_options(entry.options.get(CONF_ZONES))
 
 
 class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -93,7 +107,9 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_host_resolve_attempt: datetime | None = None
         self._lock = asyncio.Lock()
         # Fixed for the lifetime of the entry; changing them reloads the entry.
-        self.rooms: list[Room] = get_rooms(entry)
+        self.rooms: list[MapTarget] = get_rooms(entry)
+        self.zones: list[MapTarget] = get_zones(entry)
+        self._zone_chain_task: asyncio.Task[None] | None = None
 
     def _create_device(self) -> tinytuya.Device:
         return create_device(
@@ -189,29 +205,114 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_start_cleaning(self) -> None:
         """Start smart cleaning."""
+        self._cancel_zone_chain()
         await self._async_send_command(
             self._send_multi_value,
             {DPS_START_CLEAN: True, DPS_MODE_COMMAND: MODE_SMART},
         )
 
-    async def async_clean_rooms(self, room_ids: list[int], passes: int = 1) -> None:
-        """Start cleaning the given rooms.
+    async def async_clean_rooms(
+        self, room_ids: list[int], passes: int = 1, then_zone_id: int | None = None
+    ) -> None:
+        """Start cleaning the given rooms, optionally followed by a saved zone.
+
+        The follow-up zone is started as soon as the vacuum heads back to the
+        dock after the rooms, so it turns around instead of docking first.
 
         Raises:
-            ValueError: If the room ids or passes are out of range.
+            ValueError: If the room ids, passes or zone id are out of range.
         """
-        command = build_room_clean_command(room_ids, passes)
+        room_command = build_room_clean_command(room_ids, passes)
+        zone_command = (
+            build_zone_clean_command(then_zone_id) if then_zone_id is not None else None
+        )
+        self._cancel_zone_chain()
+        await self._async_send_command(
+            self._send_single_value, DPS_COMMAND_TRANS, room_command
+        )
+        if zone_command is not None:
+            self._zone_chain_task = self.config_entry.async_create_background_task(
+                self.hass,
+                self._async_clean_zone_after_rooms(zone_command),
+                name=f"{DOMAIN} follow-up zone {then_zone_id}",
+            )
+
+    async def async_clean_zone(self, zone_id: int) -> None:
+        """Start cleaning a zone saved in the Proscenic app.
+
+        Raises:
+            ValueError: If the zone id is out of range.
+        """
+        command = build_zone_clean_command(zone_id)
+        self._cancel_zone_chain()
         await self._async_send_command(
             self._send_single_value, DPS_COMMAND_TRANS, command
         )
 
     async def async_pause(self) -> None:
         """Pause cleaning."""
+        self._cancel_zone_chain()
         await self._async_send_command(self._send_single_value, DPS_PAUSE, True)
 
     async def async_return_home(self) -> None:
         """Return to charging dock."""
+        self._cancel_zone_chain()
         await self._async_send_command(self._send_single_value, DPS_RETURN_HOME, True)
+
+    @callback
+    def _cancel_zone_chain(self) -> None:
+        """Drop a pending follow-up zone; any new command supersedes it."""
+        if self._zone_chain_task is not None and not self._zone_chain_task.done():
+            _LOGGER.debug("Cancelling pending follow-up zone")
+            self._zone_chain_task.cancel()
+        self._zone_chain_task = None
+
+    async def _async_clean_zone_after_rooms(self, zone_command: str) -> None:
+        """Wait until the room cleaning ends, then start the follow-up zone.
+
+        The zone is skipped if the room cleaning does not start, ends in any
+        state other than returning to the dock (e.g. paused), or runs too long.
+        """
+        started_at = dt_util.utcnow()
+        room_cleaning_seen = False
+        while dt_util.utcnow() - started_at < CHAIN_MAX_DURATION:
+            await asyncio.sleep(CHAIN_POLL_INTERVAL)
+            status = await self._async_poll_status()
+            if status is None:
+                continue
+            if status == STATUS_SELECT_ROOM:
+                room_cleaning_seen = True
+                continue
+            if not room_cleaning_seen:
+                if dt_util.utcnow() - started_at > CHAIN_START_TIMEOUT:
+                    _LOGGER.warning("Room cleaning did not start; skipping follow-up zone")
+                    return
+                continue
+            if status == STATUS_GOTO_CHARGE:
+                _LOGGER.debug("Room cleaning finished; starting follow-up zone")
+                try:
+                    await self._async_send_command(
+                        self._send_single_value, DPS_COMMAND_TRANS, zone_command
+                    )
+                except HomeAssistantError as err:
+                    _LOGGER.warning("Could not start follow-up zone: %s", err)
+                return
+            _LOGGER.info(
+                "Room cleaning ended with status '%s'; skipping follow-up zone", status
+            )
+            return
+        _LOGGER.warning("Room cleaning took too long; skipping follow-up zone")
+
+    async def _async_poll_status(self) -> str | None:
+        """Fetch the status outside the regular schedule; None if unreachable."""
+        try:
+            async with self._lock:
+                dps = await self.hass.async_add_executor_job(self._fetch_status)
+        except Exception as err:  # noqa: BLE001 - transient errors are retried
+            _LOGGER.debug("Status poll for follow-up zone failed: %s", err)
+            return None
+        self.async_set_updated_data(dps)
+        return dps.get(DPS_STATUS)
 
     async def async_set_suction(self, suction: str) -> None:
         """Set suction power level (gentle, normal, strong)."""

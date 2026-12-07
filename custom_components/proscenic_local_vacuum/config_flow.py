@@ -26,6 +26,7 @@ from .const import (
     CONF_POLL_INTERVAL,
     CONF_PROTOCOL_VERSION,
     CONF_ROOMS,
+    CONF_ZONES,
     DEFAULT_NAME,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_PROTOCOL_VERSION,
@@ -36,13 +37,14 @@ from .const import (
     TUYA_REGIONS,
 )
 from .device import DiscoveredDevice, async_scan_lan, async_test_connection
-from .rooms import (
-    RoomParseError,
-    format_rooms,
-    parse_rooms,
-    rooms_from_options,
-    rooms_to_options,
+from .map_targets import (
+    MapTargetParseError,
+    format_targets,
+    parse_targets,
+    targets_from_options,
+    targets_to_options,
 )
+from .protocol import MAX_BYTE, MAX_ZONE_ID
 from .tuya_cloud import InvalidAuthentication, TuyaCloudApi, TuyaCloudApiError
 
 _LOGGER = logging.getLogger(__name__)
@@ -487,49 +489,57 @@ class ProscenicLocalConfigFlow(ConfigFlow, domain=DOMAIN):
         return ProscenicLocalOptionsFlow()
 
 
-ROOMS_SELECTOR = selector.TextSelector(selector.TextSelectorConfig(multiline=True))
+MAP_TARGETS_SELECTOR = selector.TextSelector(
+    selector.TextSelectorConfig(multiline=True)
+)
+
+# Options key -> highest id the vacuum accepts for it.
+MAP_TARGET_MAX_IDS = {CONF_ROOMS: MAX_BYTE, CONF_ZONES: MAX_ZONE_ID}
 
 
 class ProscenicLocalOptionsFlow(OptionsFlow):
-    """Adjust the polling interval and the rooms offered as buttons."""
+    """Adjust the polling interval and the rooms and zones offered as buttons."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage the options."""
-        errors: dict[str, str] = {}
-        placeholders = {"error": ""}
         options = self.config_entry.options
-        rooms_text = format_rooms(rooms_from_options(options.get(CONF_ROOMS)))
+        texts = {
+            key: format_targets(targets_from_options(options.get(key)))
+            for key in MAP_TARGET_MAX_IDS
+        }
+        errors: dict[str, str] = {}
+        error_messages: list[str] = []
 
         if user_input is not None:
-            rooms_text = user_input.get(CONF_ROOMS, "")
-            try:
-                rooms = parse_rooms(rooms_text)
-            except RoomParseError as err:
-                errors[CONF_ROOMS] = "invalid_rooms"
-                placeholders["error"] = str(err)
-            else:
+            parsed: dict[str, list[dict[str, Any]]] = {}
+            for key, max_id in MAP_TARGET_MAX_IDS.items():
+                texts[key] = user_input.get(key, "")
+                try:
+                    parsed[key] = targets_to_options(parse_targets(texts[key], max_id))
+                except MapTargetParseError as err:
+                    errors[key] = f"invalid_{key}"
+                    error_messages.append(f"{key}: {err}")
+            if not errors:
                 return self.async_create_entry(
-                    data={
-                        CONF_POLL_INTERVAL: user_input[CONF_POLL_INTERVAL],
-                        CONF_ROOMS: rooms_to_options(rooms),
-                    }
+                    data={CONF_POLL_INTERVAL: user_input[CONF_POLL_INTERVAL], **parsed}
                 )
+
+        schema: dict[Any, Any] = {
+            vol.Required(
+                CONF_POLL_INTERVAL,
+                default=options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL),
+            ): POLL_INTERVAL_VALIDATOR,
+        }
+        for key, text in texts.items():
+            schema[vol.Optional(key, description={"suggested_value": text})] = (
+                MAP_TARGETS_SELECTOR
+            )
 
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        CONF_POLL_INTERVAL,
-                        default=options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL),
-                    ): POLL_INTERVAL_VALIDATOR,
-                    vol.Optional(
-                        CONF_ROOMS, description={"suggested_value": rooms_text}
-                    ): ROOMS_SELECTOR,
-                }
-            ),
+            data_schema=vol.Schema(schema),
             errors=errors,
-            description_placeholders=placeholders,
+            description_placeholders={"error": "; ".join(error_messages)},
         )
