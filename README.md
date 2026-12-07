@@ -17,7 +17,7 @@ A Home Assistant custom integration for **local control** of Proscenic robot vac
 ## Supported Devices
 
 - Proscenic Q8 Robot Vacuum
-- Proscenic Q20 Plus (including room cleaning)
+- Proscenic Q20 Plus (including room and zone cleaning)
 - Other Proscenic vacuums using Tuya protocol (may work, not tested)
 
 ## Requirements
@@ -112,8 +112,9 @@ The vacuum entity supports the following services:
 | `vacuum.pause`          | Pause cleaning                           |
 | `vacuum.return_to_base` | Return to charging dock                  |
 | `vacuum.set_fan_speed`  | Set suction power (gentle/normal/strong) |
-| `vacuum.send_command`   | `clean_rooms` with `room_ids` / `passes` |
-| `proscenic_local_vacuum.clean_rooms` | Clean selected rooms        |
+| `vacuum.send_command`   | `clean_rooms` / `clean_zone` (see below) |
+| `proscenic_local_vacuum.clean_rooms` | Clean selected rooms, optionally followed by a zone |
+| `proscenic_local_vacuum.clean_zone`  | Clean a zone saved in the Proscenic app |
 
 ### Room cleaning
 
@@ -134,17 +135,56 @@ data:
   passes: 1
 ```
 
-#### Room buttons
+### Zone cleaning
 
-Under **Configure** on the integration entry you can list your rooms, one per line:
+Zones saved in the Proscenic app can be cleaned by ID (command `0x4C`, verified on a
+Q20 Plus with a single zone). To find a zone's ID, start it in the app and watch DPS 15:
+the vacuum reports `aa 01 00 00 00 0c 4d 00 01 00 00 00 01 …`, where the four bytes
+after `4d 00 01` are the zone ID (here `1`). A zone that is deleted and recreated in the
+app probably gets a new ID.
+
+```yaml
+action: proscenic_local_vacuum.clean_zone
+target:
+  entity_id: vacuum.proscenic
+data:
+  zone_id: 1
+```
+
+#### Rooms followed by a zone
+
+The app cannot clean rooms and a zone in one job. `clean_rooms` therefore accepts
+`then_zone_id`: the integration polls the vacuum every 2 seconds and starts the zone the
+moment the vacuum heads back to the dock, so it turns around instead of docking first.
+
+```yaml
+action: proscenic_local_vacuum.clean_rooms
+target:
+  entity_id: vacuum.proscenic
+data:
+  room_ids: [2]
+  then_zone_id: 1
+```
+
+The follow-up zone is skipped if the room cleaning is paused or ends in any other way,
+if it has not started within a minute, or after an hour. Any other command sent through
+Home Assistant (start, pause, return, another room or zone) cancels it. A return to the
+dock started from the Proscenic app cannot be told apart from a finished job, so the
+zone is still cleaned in that case.
+
+#### Room and zone buttons
+
+Under **Configure** on the integration entry you can list your rooms and zones, one per
+line in each field:
 
 ```text
 2 = Kitchen
 4 = Living room
 ```
 
-Each room gets a button on the device page that starts cleaning just that room.
-Changing the list reloads the integration; buttons of removed rooms are deleted.
+Each room and zone gets a button on the device page that starts cleaning just that
+room or zone. Changing a list reloads the integration; buttons of removed entries are
+deleted.
 
 #### Generic vacuum action
 
@@ -158,7 +198,10 @@ data:
   command: clean_rooms
   params:
     room_ids: [2]
+    then_zone_id: 1
 ```
+
+`command: clean_zone` with `params: {zone_id: 1}` works the same way.
 
 ## Entities
 
