@@ -134,6 +134,20 @@ data:
   passes: 1
 ```
 
+#### Room buttons
+
+Under **Configure** on the integration entry you can list your rooms, one per line:
+
+```text
+2 = Kitchen
+4 = Living room
+```
+
+Each room gets a button on the device page that starts cleaning just that room.
+Changing the list reloads the integration; buttons of removed rooms are deleted.
+
+#### Generic vacuum action
+
 The same through the generic vacuum action:
 
 ```yaml
