@@ -34,7 +34,7 @@ A Home Assistant custom integration for **local control** of Proscenic robot vac
 
 Click the button to open this repository in HACS on your Home Assistant instance, then click **Download** and restart Home Assistant:
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=its-tech-nik&repository=Proscenic-Local-Vacuum-for-Home-Assistant&category=integration)
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=MrKrautee&repository=Proscenic-Local-Vacuum-for-Home-Assistant&category=integration)
 
 Or add it manually:
 
@@ -42,7 +42,7 @@ Or add it manually:
 2. Click on "Integrations"
 3. Click the three dots in the top right corner
 4. Select "Custom repositories"
-5. Add this repository URL: `https://github.com/its-tech-nik/Proscenic-Local-Vacuum-for-Home-Assistant`
+5. Add this repository URL: `https://github.com/MrKrautee/Proscenic-Local-Vacuum-for-Home-Assistant`
 6. Select "Integration" as the category
 7. Click "Add"
 8. Search for "Proscenic Local" and install it
