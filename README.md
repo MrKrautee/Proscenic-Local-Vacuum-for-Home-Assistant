@@ -10,6 +10,10 @@ A Home Assistant custom integration for **local control** of Proscenic robot vac
 - 🏠 **100% Local Control** - No cloud dependency after initial setup
 - 🔋 Battery level monitoring
 - 🧹 Start/Pause/Return to dock commands
+- 🚪 **Room cleaning** - clean one or more rooms of the saved map ([details](#room-cleaning))
+- 🔲 **Zone cleaning** - clean a zone saved in the Proscenic app ([details](#zone-cleaning))
+- 🔗 **Rooms followed by a zone** - the vacuum turns around on its way back to the dock instead of docking first ([details](#rooms-followed-by-a-zone))
+- 🔘 One button per configured room and zone on the device page ([details](#room-and-zone-buttons))
 - 💨 Fan speed control (Gentle/Normal/Strong)
 - 📊 Cleaning statistics (time, area)
 - 🔧 Consumables monitoring (brushes, filter)
