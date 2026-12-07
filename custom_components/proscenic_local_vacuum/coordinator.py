@@ -37,12 +37,15 @@ from .const import (
     DPS_STATUS,
     DPS_SUCTION,
     MODE_SMART,
+    STATUS_CHARGE_DONE,
+    STATUS_CHARGING,
     STATUS_GOTO_CHARGE,
     STATUS_SELECT_ROOM,
 )
 from .device import async_scan_lan, create_device, fetch_status
 from .map_targets import MapTarget, targets_from_options
 from .protocol import build_room_clean_command, build_zone_clean_command
+from .zone_chain import FollowUpAction, FollowUpZoneTracker
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,6 +57,8 @@ MAX_COMMAND_RETRIES = 3
 CHAIN_POLL_INTERVAL = 2  # seconds
 CHAIN_START_TIMEOUT = timedelta(minutes=1)
 CHAIN_MAX_DURATION = timedelta(hours=1)
+STATUS_POLL_ATTEMPTS = 3
+FINISHED_STATUSES = (STATUS_GOTO_CHARGE, STATUS_CHARGING, STATUS_CHARGE_DONE)
 
 # LAN rediscovery can take up to SCAN_TIME; avoid hammering the network.
 HOST_RESOLVE_COOLDOWN = timedelta(minutes=5)
@@ -190,7 +195,7 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 error: Exception = err
             else:
                 self._last_host_resolve_attempt = None
-                return data
+                return self._merge_dps(data)
 
             if await self._async_try_resolve_host():
                 try:
@@ -199,7 +204,7 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     error = err
                 else:
                     self._last_host_resolve_attempt = None
-                    return data
+                    return self._merge_dps(data)
 
             raise UpdateFailed(f"Error communicating with vacuum: {error}") from error
 
@@ -270,26 +275,29 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_clean_zone_after_rooms(self, zone_command: str) -> None:
         """Wait until the room cleaning ends, then start the follow-up zone.
 
-        The zone is skipped if the room cleaning does not start, ends in any
-        state other than returning to the dock (e.g. paused), or runs too long.
+        Every outcome other than starting the zone is logged as a warning so a
+        skipped zone can be diagnosed from the regular log.
         """
+        try:
+            await self._async_wait_and_start_zone(zone_command)
+        except asyncio.CancelledError:
+            _LOGGER.warning(
+                "Follow-up zone cancelled: another command was sent "
+                "or the integration was reloaded"
+            )
+            raise
+
+    async def _async_wait_and_start_zone(self, zone_command: str) -> None:
+        tracker = FollowUpZoneTracker(STATUS_SELECT_ROOM, FINISHED_STATUSES)
         started_at = dt_util.utcnow()
-        room_cleaning_seen = False
         while dt_util.utcnow() - started_at < CHAIN_MAX_DURATION:
             await asyncio.sleep(CHAIN_POLL_INTERVAL)
             status = await self._async_poll_status()
             if status is None:
                 continue
-            if status == STATUS_SELECT_ROOM:
-                room_cleaning_seen = True
-                continue
-            if not room_cleaning_seen:
-                if dt_util.utcnow() - started_at > CHAIN_START_TIMEOUT:
-                    _LOGGER.warning("Room cleaning did not start; skipping follow-up zone")
-                    return
-                continue
-            if status == STATUS_GOTO_CHARGE:
-                _LOGGER.debug("Room cleaning finished; starting follow-up zone")
+            action = tracker.update(status)
+            if action is FollowUpAction.START_ZONE:
+                _LOGGER.info("Room cleaning finished (%s); starting follow-up zone", status)
                 try:
                     await self._async_send_command(
                         self._send_single_value, DPS_COMMAND_TRANS, zone_command
@@ -297,22 +305,48 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 except HomeAssistantError as err:
                     _LOGGER.warning("Could not start follow-up zone: %s", err)
                 return
-            _LOGGER.info(
-                "Room cleaning ended with status '%s'; skipping follow-up zone", status
-            )
-            return
+            if action is FollowUpAction.SKIP_ZONE:
+                _LOGGER.warning(
+                    "Room cleaning ended with status '%s'; skipping follow-up zone",
+                    status,
+                )
+                return
+            if (
+                not tracker.room_cleaning_seen
+                and dt_util.utcnow() - started_at > CHAIN_START_TIMEOUT
+            ):
+                _LOGGER.warning(
+                    "Room cleaning did not start (status '%s'); skipping follow-up zone",
+                    status,
+                )
+                return
         _LOGGER.warning("Room cleaning took too long; skipping follow-up zone")
 
     async def _async_poll_status(self) -> str | None:
-        """Fetch the status outside the regular schedule; None if unreachable."""
-        try:
-            async with self._lock:
-                dps = await self.hass.async_add_executor_job(self._fetch_status)
-        except Exception as err:  # noqa: BLE001 - transient errors are retried
-            _LOGGER.debug("Status poll for follow-up zone failed: %s", err)
-            return None
-        self.async_set_updated_data(dps)
-        return dps.get(DPS_STATUS)
+        """Fetch the status outside the regular schedule.
+
+        The vacuum sometimes answers with an unrelated push message instead of
+        its full status, so polls without a status are retried a few times.
+
+        Returns:
+            The status, or None if the vacuum did not report one.
+        """
+        for _ in range(STATUS_POLL_ATTEMPTS):
+            try:
+                async with self._lock:
+                    dps = await self.hass.async_add_executor_job(self._fetch_status)
+            except Exception as err:  # noqa: BLE001 - transient errors are retried
+                _LOGGER.debug("Status poll for follow-up zone failed: %s", err)
+                continue
+            self.async_set_updated_data(self._merge_dps(dps))
+            if (status := dps.get(DPS_STATUS)) is not None:
+                return status
+            _LOGGER.debug("Status poll returned no status: %s", dps)
+        return None
+
+    def _merge_dps(self, dps: dict[str, Any]) -> dict[str, Any]:
+        """Merge a (possibly partial) DPS response into the known values."""
+        return {**(self.data or {}), **dps}
 
     async def async_set_suction(self, suction: str) -> None:
         """Set suction power level (gentle, normal, strong)."""
