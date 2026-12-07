@@ -1,11 +1,17 @@
 """Build the raw sweeper frames sent on the command DPS (15).
 
-Frame layout:  AA | length (2 bytes, big-endian) | command | data... | checksum
-- length counts command + data
-- checksum is the sum of command + data, modulo 256
+Two frame versions are used, both with checksum = sum(command + data) modulo 256:
+- v1:  AA | length (2 bytes, big-endian) | command | data... | checksum
+- v2:  AA 01 | length (4 bytes, big-endian) | command | data... | checksum
+In both, length counts command + data.
 
-Room cleaning (0x14) data:  passes | room_count | room_id...
+Room cleaning (v1, 0x14) data:  passes | room_count | room_id...
 The vacuum confirms a room selection with a 0x15 report carrying the same data.
+
+Saved zone cleaning (v2, 0x4C) data:  00 | zone_count | zone_id (4 bytes) | 00 x5
+The vacuum confirms with a 0x4D report carrying the same data. The meaning of the
+leading and trailing zero bytes is unknown; they are sent as captured from the app.
+Only a single zone per command has been verified.
 
 This module has no Home Assistant dependencies so it can be unit tested on its own.
 """
@@ -14,16 +20,27 @@ from __future__ import annotations
 import base64
 
 FRAME_HEADER = 0xAA
+FRAME_VERSION_2 = 0x01
 ROOM_CLEAN_COMMAND = 0x14
+ZONE_CLEAN_COMMAND = 0x4C
 
 MAX_BYTE = 0xFF
+MAX_ZONE_ID = 0xFFFFFFFF
+
+_ZONE_TRAILER = bytes(5)
 
 
 def build_frame(command: int, data: bytes) -> bytes:
-    """Wrap a command and its data into a sweeper frame."""
+    """Wrap a command and its data into a v1 sweeper frame."""
     body = bytes([command]) + data
-    checksum = sum(body) & MAX_BYTE
-    return bytes([FRAME_HEADER]) + len(body).to_bytes(2, "big") + body + bytes([checksum])
+    return bytes([FRAME_HEADER]) + len(body).to_bytes(2, "big") + body + _checksum(body)
+
+
+def build_frame_v2(command: int, data: bytes) -> bytes:
+    """Wrap a command and its data into a v2 sweeper frame."""
+    body = bytes([command]) + data
+    header = bytes([FRAME_HEADER, FRAME_VERSION_2]) + len(body).to_bytes(4, "big")
+    return header + body + _checksum(body)
 
 
 def build_room_clean_command(room_ids: list[int], passes: int = 1) -> str:
@@ -33,9 +50,28 @@ def build_room_clean_command(room_ids: list[int], passes: int = 1) -> str:
         ValueError: If the room ids or passes are out of range.
     """
     _validate_room_ids(room_ids)
-    _validate_byte("passes", passes, minimum=1)
+    _validate_range("passes", passes, minimum=1, maximum=MAX_BYTE)
     data = bytes([passes, len(room_ids), *room_ids])
-    return base64.b64encode(build_frame(ROOM_CLEAN_COMMAND, data)).decode()
+    return _encode(build_frame(ROOM_CLEAN_COMMAND, data))
+
+
+def build_zone_clean_command(zone_id: int) -> str:
+    """Return the base64 DPS value that starts cleaning a zone saved in the app.
+
+    Raises:
+        ValueError: If the zone id is out of range.
+    """
+    _validate_range("zone id", zone_id, minimum=0, maximum=MAX_ZONE_ID)
+    data = bytes([0x00, 1]) + zone_id.to_bytes(4, "big") + _ZONE_TRAILER
+    return _encode(build_frame_v2(ZONE_CLEAN_COMMAND, data))
+
+
+def _checksum(body: bytes) -> bytes:
+    return bytes([sum(body) & MAX_BYTE])
+
+
+def _encode(frame: bytes) -> str:
+    return base64.b64encode(frame).decode()
 
 
 def _validate_room_ids(room_ids: list[int]) -> None:
@@ -44,9 +80,9 @@ def _validate_room_ids(room_ids: list[int]) -> None:
     if len(set(room_ids)) != len(room_ids):
         raise ValueError("room ids must be unique")
     for room_id in room_ids:
-        _validate_byte("room id", room_id, minimum=0)
+        _validate_range("room id", room_id, minimum=0, maximum=MAX_BYTE)
 
 
-def _validate_byte(name: str, value: int, minimum: int) -> None:
-    if not minimum <= value <= MAX_BYTE:
-        raise ValueError(f"{name} must be between {minimum} and {MAX_BYTE}, got {value}")
+def _validate_range(name: str, value: int, minimum: int, maximum: int) -> None:
+    if not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}, got {value}")
