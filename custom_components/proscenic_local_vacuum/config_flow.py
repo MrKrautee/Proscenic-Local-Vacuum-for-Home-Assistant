@@ -25,6 +25,7 @@ from .const import (
     CONF_MAC,
     CONF_POLL_INTERVAL,
     CONF_PROTOCOL_VERSION,
+    CONF_ROOMS,
     DEFAULT_NAME,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_PROTOCOL_VERSION,
@@ -35,6 +36,13 @@ from .const import (
     TUYA_REGIONS,
 )
 from .device import DiscoveredDevice, async_scan_lan, async_test_connection
+from .rooms import (
+    RoomParseError,
+    format_rooms,
+    parse_rooms,
+    rooms_from_options,
+    rooms_to_options,
+)
 from .tuya_cloud import InvalidAuthentication, TuyaCloudApi, TuyaCloudApiError
 
 _LOGGER = logging.getLogger(__name__)
@@ -479,15 +487,35 @@ class ProscenicLocalConfigFlow(ConfigFlow, domain=DOMAIN):
         return ProscenicLocalOptionsFlow()
 
 
+ROOMS_SELECTOR = selector.TextSelector(selector.TextSelectorConfig(multiline=True))
+
+
 class ProscenicLocalOptionsFlow(OptionsFlow):
-    """Adjust the polling interval."""
+    """Adjust the polling interval and the rooms offered as buttons."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage the options."""
+        errors: dict[str, str] = {}
+        placeholders = {"error": ""}
+        options = self.config_entry.options
+        rooms_text = format_rooms(rooms_from_options(options.get(CONF_ROOMS)))
+
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            rooms_text = user_input.get(CONF_ROOMS, "")
+            try:
+                rooms = parse_rooms(rooms_text)
+            except RoomParseError as err:
+                errors[CONF_ROOMS] = "invalid_rooms"
+                placeholders["error"] = str(err)
+            else:
+                return self.async_create_entry(
+                    data={
+                        CONF_POLL_INTERVAL: user_input[CONF_POLL_INTERVAL],
+                        CONF_ROOMS: rooms_to_options(rooms),
+                    }
+                )
 
         return self.async_show_form(
             step_id="init",
@@ -495,10 +523,13 @@ class ProscenicLocalOptionsFlow(OptionsFlow):
                 {
                     vol.Required(
                         CONF_POLL_INTERVAL,
-                        default=self.config_entry.options.get(
-                            CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL
-                        ),
+                        default=options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL),
                     ): POLL_INTERVAL_VALIDATOR,
+                    vol.Optional(
+                        CONF_ROOMS, description={"suggested_value": rooms_text}
+                    ): ROOMS_SELECTOR,
                 }
             ),
+            errors=errors,
+            description_placeholders=placeholders,
         )

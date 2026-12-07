@@ -20,11 +20,12 @@ from .coordinator import (
     ProscenicConfigEntry,
     ProscenicLocalCoordinator,
     get_poll_interval,
+    get_rooms,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.VACUUM]
+PLATFORMS: list[Platform] = [Platform.BUTTON, Platform.SENSOR, Platform.VACUUM]
 
 
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -97,9 +98,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ProscenicConfigEntry) -
 async def _async_update_listener(
     hass: HomeAssistant, entry: ProscenicConfigEntry
 ) -> None:
-    """Apply option changes without reloading.
+    """Apply option changes, reloading only when the room buttons change.
 
     Connection changes go through the reconfigure flow, which reloads on its own;
     host updates written by LAN rediscovery must not trigger a reload either.
     """
-    entry.runtime_data.update_interval = get_poll_interval(entry)
+    coordinator = entry.runtime_data
+    if get_rooms(entry) != coordinator.rooms:
+        hass.config_entries.async_schedule_reload(entry.entry_id)
+        return
+    coordinator.update_interval = get_poll_interval(entry)

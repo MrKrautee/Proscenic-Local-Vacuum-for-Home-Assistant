@@ -23,6 +23,7 @@ from .const import (
     CONF_MAC,
     CONF_POLL_INTERVAL,
     CONF_PROTOCOL_VERSION,
+    CONF_ROOMS,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_PROTOCOL_VERSION,
     DOMAIN,
@@ -38,6 +39,7 @@ from .const import (
 )
 from .device import async_scan_lan, create_device, fetch_status
 from .protocol import build_room_clean_command
+from .rooms import Room, rooms_from_options
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,6 +57,11 @@ def get_poll_interval(entry: ConfigEntry) -> timedelta:
     return timedelta(
         seconds=entry.options.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)
     )
+
+
+def get_rooms(entry: ConfigEntry) -> list[Room]:
+    """Return the rooms configured for an entry."""
+    return rooms_from_options(entry.options.get(CONF_ROOMS))
 
 
 class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -85,6 +92,8 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.warning("Invalid stored MAC ignored: %s", raw_mac)
         self._last_host_resolve_attempt: datetime | None = None
         self._lock = asyncio.Lock()
+        # Fixed for the lifetime of the entry; changing them reloads the entry.
+        self.rooms: list[Room] = get_rooms(entry)
 
     def _create_device(self) -> tinytuya.Device:
         return create_device(

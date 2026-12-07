@@ -11,6 +11,7 @@ CONF_LOCAL_KEY: Final = "local_key"
 CONF_MAC: Final = "mac"
 CONF_PROTOCOL_VERSION: Final = "protocol_version"
 CONF_POLL_INTERVAL: Final = "poll_interval"
+CONF_ROOMS: Final = "rooms"
 
 # Default values
 DEFAULT_PROTOCOL_VERSION: Final = 3.3
