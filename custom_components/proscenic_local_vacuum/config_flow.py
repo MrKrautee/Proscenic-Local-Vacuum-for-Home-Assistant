@@ -13,6 +13,7 @@ from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlow,
+    OptionsFlowWithReload,
 )
 from homeassistant.const import CONF_HOST, CONF_NAME, CONF_PASSWORD
 from homeassistant.core import callback
@@ -497,7 +498,7 @@ MAP_TARGETS_SELECTOR = selector.TextSelector(
 MAP_TARGET_MAX_IDS = {CONF_ROOMS: MAX_BYTE, CONF_ZONES: MAX_ZONE_ID}
 
 
-class ProscenicLocalOptionsFlow(OptionsFlow):
+class ProscenicLocalOptionsFlow(OptionsFlowWithReload):
     """Adjust the polling interval and the rooms and zones offered as buttons."""
 
     async def async_step_init(

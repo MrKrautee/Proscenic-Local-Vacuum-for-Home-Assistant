@@ -16,12 +16,14 @@ class ProscenicLocalEntity(CoordinatorEntity[ProscenicLocalCoordinator]):
     def __init__(self, coordinator: ProscenicLocalCoordinator) -> None:
         """Initialize the entity."""
         super().__init__(coordinator)
+        connections = (
+            {(CONNECTION_NETWORK_MAC, coordinator.device_mac)}
+            if coordinator.device_mac
+            else set()
+        )
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, coordinator.device_id)},
+            connections=connections,
             name=coordinator.config_entry.title,
             manufacturer="Proscenic",
         )
-        if coordinator.device_mac:
-            self._attr_device_info["connections"] = {
-                (CONNECTION_NETWORK_MAC, coordinator.device_mac)
-            }

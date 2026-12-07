@@ -22,7 +22,7 @@ A Home Assistant custom integration for **local control** of Proscenic robot vac
 
 ## Requirements
 
-- Home Assistant 2025.1 or newer
+- Home Assistant 2025.8 or newer
 
 ## Installation
 
