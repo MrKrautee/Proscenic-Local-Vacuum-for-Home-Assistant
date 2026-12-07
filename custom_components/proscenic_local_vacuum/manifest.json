@@ -1,12 +1,12 @@
 {
   "domain": "proscenic_local_vacuum",
   "name": "Proscenic Local Vacuum",
-  "codeowners": ["@its-tech-nik"],
+  "codeowners": ["@MrKrautee"],
   "config_flow": true,
-  "documentation": "https://github.com/its-tech-nik/Proscenic-Local-Vacuum-for-Home-Assistant",
+  "documentation": "https://github.com/MrKrautee/Proscenic-Local-Vacuum-for-Home-Assistant",
   "integration_type": "device",
   "iot_class": "local_polling",
-  "issue_tracker": "https://github.com/its-tech-nik/Proscenic-Local-Vacuum-for-Home-Assistant/issues",
+  "issue_tracker": "https://github.com/MrKrautee/Proscenic-Local-Vacuum-for-Home-Assistant/issues",
   "requirements": ["tinytuya>=1.12.0"],
   "version": "1.4.1"
 }
