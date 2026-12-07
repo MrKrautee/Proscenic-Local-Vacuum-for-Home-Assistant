@@ -17,6 +17,7 @@ A Home Assistant custom integration for **local control** of Proscenic robot vac
 ## Supported Devices
 
 - Proscenic Q8 Robot Vacuum
+- Proscenic Q20 Plus (including room cleaning)
 - Other Proscenic vacuums using Tuya protocol (may work, not tested)
 
 ## Requirements
@@ -111,6 +112,39 @@ The vacuum entity supports the following services:
 | `vacuum.pause`          | Pause cleaning                           |
 | `vacuum.return_to_base` | Return to charging dock                  |
 | `vacuum.set_fan_speed`  | Set suction power (gentle/normal/strong) |
+| `vacuum.send_command`   | `clean_rooms` with `room_ids` / `passes` |
+| `proscenic_local_vacuum.clean_rooms` | Clean selected rooms        |
+
+### Room cleaning
+
+Room cleaning sends the Tuya sweeper room command (`0x14`) on DPS 15. It was verified
+on a Proscenic Q20 Plus; other models using the same protocol should work too.
+
+Room IDs come from the map saved in the Proscenic app. To find them, start a room
+clean in the app and watch DPS 15: the vacuum reports the selection as a frame like
+`aa 00 04 15 01 01 02 19` (base64 `qgAEFQEBAhk=`), where the byte before the checksum
+is the room ID (here `2`). With several rooms, the IDs follow the room count.
+
+```yaml
+action: proscenic_local_vacuum.clean_rooms
+target:
+  entity_id: vacuum.proscenic
+data:
+  room_ids: [2, 4]
+  passes: 1
+```
+
+The same through the generic vacuum action:
+
+```yaml
+action: vacuum.send_command
+target:
+  entity_id: vacuum.proscenic
+data:
+  command: clean_rooms
+  params:
+    room_ids: [2]
+```
 
 ## Entities
 
