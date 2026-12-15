@@ -18,6 +18,7 @@ A Home Assistant custom integration for **local control** of Proscenic robot vac
 - 🔁 Cleaning passes (auto/1/2) for the room buttons ([details](#room-cleaning))
 - ✏️ Renaming a room button renames the room in the Proscenic app too ([details](#room-and-zone-buttons))
 - #️⃣ Matrix mode switch on models that support it ([details](#matrix-mode))
+- 🗑️ Auto-empty setting of the dock (Off/Lite/Daily/Deep), e.g. off at night ([details](#auto-empty-dock))
 - 📊 Cleaning statistics (time, area)
 - 🔧 Consumables monitoring (brushes, filter)
 
@@ -305,6 +306,23 @@ sequence:
       entity_id: switch.proscenic_matrix_mode
 ```
 
+### Auto-empty dock
+
+Vacuums with a self-emptying dock that report the setting (DP 37, so far only verified
+on the Q20 Plus) get an **Auto-empty dust bin** select in the **Configuration** section
+of the device page. It is the same setting as in the Proscenic app:
+
+| Option | The dock empties the bin   |
+| ------ | -------------------------- |
+| Off    | never                      |
+| Lite   | after 3 cleaning runs      |
+| Daily  | after 2 cleaning runs      |
+| Deep   | after every cleaning run   |
+
+The setting is global. To keep the dock quiet at night, switch it with an automation
+instead of a schedule in the integration, see
+[Quiet dock at night](#quiet-dock-at-night).
+
 ## Entities
 
 Entity IDs depend on the name you give the device; the examples below assume the name `Proscenic`.
@@ -320,6 +338,7 @@ Entity IDs depend on the name you give the device; the examples below assume the
 | `sensor.proscenic_filter_remaining`    | Filter remaining life (hours)            |
 | `select.proscenic_suction_power`       | Suction power (same as the fan speed)    |
 | `select.proscenic_cleaning_passes`     | Passes for the room buttons (auto/1/2)   |
+| `select.proscenic_auto_empty_dust_bin` | Auto-empty of the dock (if supported)    |
 | `switch.proscenic_matrix_mode`         | Matrix cleaning pattern (if supported)   |
 
 The vacuum entity also exposes these attributes:
@@ -428,6 +447,33 @@ automation:
 
 With `mode: single`, a new visit while the vacuum is still out is ignored; Home Assistant
 only notes "Already running" in the log.
+
+### Quiet dock at night
+
+Emptying the bin is loud. This turns auto-emptying off from 22:00 to 07:00, so the
+vacuum can still clean at night (for example after the cat) without waking anyone, and
+switches back to *Daily* in the morning. Pick your own times and level; conditions such
+as a workday or presence sensor work as in any automation.
+
+```yaml
+automation:
+  - alias: "Quiet dock at night"
+    triggers:
+      - trigger: time
+        at: "22:00:00"
+        id: night
+      - trigger: time
+        at: "07:00:00"
+        id: morning
+    actions:
+      - action: select.select_option
+        target:
+          entity_id: select.proscenic_auto_empty_dust_bin
+        data:
+          option: "{{ 'off' if trigger.id == 'night' else 'daily' }}"
+```
+
+The options are `off`, `lite`, `daily` and `deep`.
 
 ## Troubleshooting
 
