@@ -49,6 +49,7 @@ DPS_DEVICE_INFO: Final = "34"     # base64 JSON - Device info including IP
 # Cleaning Mode
 DPS_CLEANING_TYPE: Final = "41"   # string - only_sweep, etc.
 DPS_CLEANING_MODE: Final = "141"  # string - part_clean, etc.
+DPS_MATRIX_MODE: Final = "146"    # bool - Matrix (criss-cross) pattern, seen on Q20 Plus
 
 # Consumables (remaining time in minutes)
 DPS_SIDE_BRUSH: Final = "17"      # int - Side brush remaining (minutes)

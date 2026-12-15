@@ -30,6 +30,7 @@ from .const import (
     DOMAIN,
     DPS_COMMAND_TRANS,
     DPS_LOCATION,
+    DPS_MATRIX_MODE,
     DPS_MODE_COMMAND,
     DPS_PAUSE,
     DPS_RETURN_HOME,
@@ -352,6 +353,12 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Set suction power level (gentle, normal, strong)."""
         await self._async_send_command(self._send_single_value, DPS_SUCTION, suction)
 
+    async def async_set_matrix_mode(self, enabled: bool) -> None:
+        """Turn the matrix (criss-cross) cleaning pattern on or off."""
+        await self._async_send_command(
+            self._send_single_value, DPS_MATRIX_MODE, enabled
+        )
+
     async def _async_send_command(
         self, send: Callable[..., dict | None], *args: Any
     ) -> None:
@@ -420,6 +427,11 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def suction_level(self) -> str | None:
         """Get current suction level."""
         return self.data.get(DPS_SUCTION) if self.data else None
+
+    @property
+    def matrix_mode(self) -> bool | None:
+        """Return whether matrix mode is on, or None if the vacuum lacks it."""
+        return self.data.get(DPS_MATRIX_MODE) if self.data else None
 
     @property
     def location(self) -> str | None:
