@@ -97,6 +97,16 @@
     }
   },
   "entity": {
+    "select": {
+      "suction": {
+        "name": "Suction power",
+        "state": {
+          "gentle": "Gentle",
+          "normal": "Normal",
+          "strong": "Strong"
+        }
+      }
+    },
     "sensor": {
       "clean_time": {
         "name": "Clean time"
