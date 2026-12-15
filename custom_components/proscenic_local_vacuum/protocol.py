@@ -7,6 +7,8 @@ In both, length counts command + data.
 
 Room cleaning (v1, 0x14) data:  passes | room_count | room_id...
 The vacuum confirms a room selection with a 0x15 report carrying the same data.
+Sending 0x15 without data queries the last room selection; the vacuum answers
+with the same 0x15 report. There is no local query for the full room list.
 
 Saved zone cleaning (v2, 0x4C) data:  00 | zone_count | zone_id (4 bytes) | 00 x5
 The vacuum confirms with a 0x4D report carrying the same data. The meaning of the
@@ -18,16 +20,30 @@ This module has no Home Assistant dependencies so it can be unit tested on its o
 from __future__ import annotations
 
 import base64
+import binascii
+from dataclasses import dataclass
 
 FRAME_HEADER = 0xAA
 FRAME_VERSION_2 = 0x01
 ROOM_CLEAN_COMMAND = 0x14
+ROOM_SELECTION_REPORT = 0x15
 ZONE_CLEAN_COMMAND = 0x4C
+
+_V1_HEADER_SIZE = 3  # AA | length (2 bytes)
+_V2_HEADER_SIZE = 6  # AA 01 | length (4 bytes)
 
 MAX_BYTE = 0xFF
 MAX_ZONE_ID = 0xFFFFFFFF
 
 _ZONE_TRAILER = bytes(5)
+
+
+@dataclass(frozen=True)
+class RoomSelection:
+    """Rooms the vacuum reports as selected, from a 0x15 report."""
+
+    passes: int
+    room_ids: tuple[int, ...]
 
 
 def build_frame(command: int, data: bytes) -> bytes:
@@ -64,6 +80,47 @@ def build_zone_clean_command(zone_id: int) -> str:
     _validate_range("zone id", zone_id, minimum=0, maximum=MAX_ZONE_ID)
     data = bytes([0x00, 1]) + zone_id.to_bytes(4, "big") + _ZONE_TRAILER
     return _encode(build_frame_v2(ZONE_CLEAN_COMMAND, data))
+
+
+def build_room_selection_query() -> str:
+    """Return the base64 DPS value that asks for the last room selection."""
+    return _encode(build_frame(ROOM_SELECTION_REPORT, b""))
+
+
+def parse_room_selection(value: object) -> RoomSelection | None:
+    """Decode a 0x15 room selection report (v1 or v2 frame).
+
+    Returns None for anything else, including malformed frames.
+    """
+    body = _frame_body(value)
+    if body is None or body[0] != ROOM_SELECTION_REPORT or len(body) < 3:
+        return None
+    passes, room_count, room_ids = body[1], body[2], body[3:]
+    if room_count == 0 or len(room_ids) != room_count:
+        return None
+    return RoomSelection(passes=passes, room_ids=tuple(room_ids))
+
+
+def _frame_body(value: object) -> bytes | None:
+    """Return command + data of a sweeper frame if its checksum is valid."""
+    if not isinstance(value, str):
+        return None
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if len(raw) < _V1_HEADER_SIZE + 2 or raw[0] != FRAME_HEADER:
+        return None
+    if raw[1] == FRAME_VERSION_2 and len(raw) >= _V2_HEADER_SIZE + 2:
+        length = int.from_bytes(raw[2:_V2_HEADER_SIZE], "big")
+        start = _V2_HEADER_SIZE
+    else:
+        length = int.from_bytes(raw[1:_V1_HEADER_SIZE], "big")
+        start = _V1_HEADER_SIZE
+    body, checksum = raw[start:-1], raw[-1:]
+    if length == 0 or len(body) != length or _checksum(body) != checksum:
+        return None
+    return body
 
 
 def _checksum(body: bytes) -> bytes:
