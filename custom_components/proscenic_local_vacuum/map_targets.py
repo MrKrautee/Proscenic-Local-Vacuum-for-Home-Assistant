@@ -51,6 +51,21 @@ def parse_targets(text: str, max_id: int) -> list[MapTarget]:
     return targets
 
 
+def add_discovered_rooms(
+    rooms: list[MapTarget], room_ids: tuple[int, ...] | list[int]
+) -> list[MapTarget]:
+    """Append rooms the vacuum reported that are not listed yet.
+
+    New rooms are named ``Room <id>`` like in the Proscenic app; existing
+    entries and their names are kept unchanged.
+    """
+    known_ids = {room.target_id for room in rooms}
+    new_ids = sorted(set(room_ids) - known_ids)
+    return rooms + [
+        MapTarget(target_id=room_id, name=f"Room {room_id}") for room_id in new_ids
+    ]
+
+
 def format_targets(targets: list[MapTarget]) -> str:
     """Render targets back into the options text format."""
     return "\n".join(f"{target.target_id} = {target.name}" for target in targets)

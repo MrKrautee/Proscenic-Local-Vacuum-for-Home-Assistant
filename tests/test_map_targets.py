@@ -4,6 +4,7 @@ import pytest
 from map_targets import (
     MapTarget,
     MapTargetParseError,
+    add_discovered_rooms,
     format_targets,
     parse_targets,
     targets_from_options,
@@ -61,3 +62,24 @@ def test_options_round_trip():
 
 def test_targets_from_missing_options_is_empty():
     assert targets_from_options(None) == []
+
+
+def test_add_discovered_rooms_names_new_rooms_like_the_app():
+    assert add_discovered_rooms([], (3, 2)) == [
+        MapTarget(target_id=2, name="Room 2"),
+        MapTarget(target_id=3, name="Room 3"),
+    ]
+
+
+def test_add_discovered_rooms_keeps_existing_names_and_order():
+    rooms = [MapTarget(4, "Kitchen"), MapTarget(2, "Bathroom")]
+    assert add_discovered_rooms(rooms, (2, 5)) == [
+        MapTarget(4, "Kitchen"),
+        MapTarget(2, "Bathroom"),
+        MapTarget(5, "Room 5"),
+    ]
+
+
+def test_add_discovered_rooms_returns_equal_list_when_nothing_is_new():
+    rooms = [MapTarget(2, "Bathroom")]
+    assert add_discovered_rooms(rooms, (2,)) == rooms
