@@ -228,11 +228,12 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Learn rooms from the vacuum's room selection reports.
 
         The vacuum has no local query for its room list, only for the last
-        room selection. It is queried once now and whenever a room job starts,
-        whether from Home Assistant or the Proscenic app.
+        room selection, which it keeps after the job ends. It is queried once
+        now and on every status change, so even a short room job started from
+        the Proscenic app between two polls is picked up afterwards.
         """
         self.config_entry.async_on_unload(
-            self.async_add_listener(self._async_check_room_job_started)
+            self.async_add_listener(self._async_check_status_changed)
         )
         self._async_schedule_room_discovery()
 
@@ -249,11 +250,10 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return remove_listener
 
     @callback
-    def _async_check_room_job_started(self) -> None:
-        status = self.status
-        started = status == STATUS_SELECT_ROOM and self._last_status != status
+    def _async_check_status_changed(self) -> None:
+        status, previous = self.status, self._last_status
         self._last_status = status
-        if started:
+        if previous is not None and status != previous:
             self._async_schedule_room_discovery()
 
     @callback
