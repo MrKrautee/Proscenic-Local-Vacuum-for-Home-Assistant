@@ -206,6 +206,26 @@ the vacuum, so it shows up in the Proscenic app too, and stored in the room list
 
 The vacuum has no local command that returns its full room list. To find all rooms at
 once, press **Search rooms** (a configuration button on the device page) while the vacuum
+is docked. It starts a room job for each ID from 1 upwards: the vacuum either starts
+(the room is added and the vacuum is sent back right away) or reports "room not
+reachable" and returns by itself. The search stops after three unreachable IDs in a row
+(at ID 31 at the latest) and shows the result as a notification. Expect the vacuum to
+leave the dock briefly for every ID; the search takes a few minutes. For a confirmation
+before it starts, add the button to a dashboard with a tap action `confirmation`.
+
+"Not reachable" also covers rooms behind a door that was closed during the vacuum's last
+run: the map keeps the door closed until the vacuum drives there again. The search never
+removes rooms; add such a room under **Configure** or search again after a full clean
+with open doors. Unreachable IDs are kept out of the automatic discovery, because the
+vacuum reports the last tried ID as its room selection.
+
+To rename a room, rename its button (button → settings → name). The new name is sent to
+the vacuum, so it shows up in the Proscenic app too, and stored in the room list under
+**Configure**. Names are cut to 19 bytes (fewer characters with umlauts). Renaming under
+**Configure** only changes the name in Home Assistant.
+
+The vacuum has no local command that returns its full room list. To find all rooms at
+once, press **Search rooms** (a configuration button on the device page) while the vacuum
 is docked. It starts a room job for each ID from 1 to 10: an unknown ID makes the vacuum
 report "room not reachable" and return by itself, an existing room is sent back to the
 dock right away. Expect the vacuum to leave the dock briefly for every ID and the app to
