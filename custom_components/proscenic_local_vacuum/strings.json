@@ -118,6 +118,15 @@
           "1": "1",
           "2": "2"
         }
+      },
+      "auto_empty": {
+        "name": "Auto-empty dust bin",
+        "state": {
+          "off": "Off",
+          "lite": "Lite (after 3 cleanings)",
+          "daily": "Daily (after 2 cleanings)",
+          "deep": "Deep (after every cleaning)"
+        }
       }
     },
     "sensor": {

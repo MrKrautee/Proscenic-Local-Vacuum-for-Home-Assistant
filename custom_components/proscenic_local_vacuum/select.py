@@ -7,6 +7,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
+from .auto_empty import (
+    AUTO_EMPTY_OPTIONS,
+    option_from_runs,
+    runs_from_option,
+)
 from .cleaning_passes import PASSES_AUTO, PASSES_OPTIONS, passes_from_option
 from .const import FAN_SPEEDS
 from .coordinator import ProscenicConfigEntry, ProscenicLocalCoordinator
@@ -20,9 +25,14 @@ async def async_setup_entry(
 ) -> None:
     """Set up Proscenic Local selects from a config entry."""
     coordinator = entry.runtime_data
-    async_add_entities(
-        [ProscenicSuctionSelect(coordinator), ProscenicPassesSelect(coordinator)]
-    )
+    entities: list[SelectEntity] = [
+        ProscenicSuctionSelect(coordinator),
+        ProscenicPassesSelect(coordinator),
+    ]
+    # Only models with a self-emptying dock report the auto-empty DPS.
+    if coordinator.auto_empty_runs is not None:
+        entities.append(ProscenicAutoEmptySelect(coordinator))
+    async_add_entities(entities)
 
 
 class ProscenicSuctionSelect(ProscenicLocalEntity, SelectEntity):
@@ -81,3 +91,25 @@ class ProscenicPassesSelect(ProscenicLocalEntity, SelectEntity, RestoreEntity):
     def _apply(self, option: str) -> None:
         self._attr_current_option = option
         self.coordinator.button_passes = passes_from_option(option)
+
+
+class ProscenicAutoEmptySelect(ProscenicLocalEntity, SelectEntity):
+    """How often the dock empties the dust bin, as in the app."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "auto_empty"
+    _attr_options = AUTO_EMPTY_OPTIONS
+
+    def __init__(self, coordinator: ProscenicLocalCoordinator) -> None:
+        """Initialize the select."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.device_id}_auto_empty"
+
+    @property
+    def current_option(self) -> str | None:
+        """Return the current setting, if the vacuum reports a known value."""
+        return option_from_runs(self.coordinator.auto_empty_runs)
+
+    async def async_select_option(self, option: str) -> None:
+        """Set how often the dock empties the bin."""
+        await self.coordinator.async_set_auto_empty(runs_from_option(option))

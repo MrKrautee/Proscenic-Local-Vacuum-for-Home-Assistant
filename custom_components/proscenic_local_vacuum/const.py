@@ -42,6 +42,7 @@ DPS_SUCTION: Final = "9"          # string - Suction power level
 
 # Position & Navigation
 DPS_DUSTBIN: Final = "10"         # string - Dustbin status
+DPS_AUTO_EMPTY: Final = "37"      # int - Dock empties the bin after N runs, 0 = off
 DPS_COMMAND_TRANS: Final = "15"   # base64 - Raw sweeper frames (room cleaning, reports)
 DPS_LOCATION: Final = "132"       # string - Current location
 

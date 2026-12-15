@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 
 from .cleaning_passes import resolve_room_passes
 from .const import (
+    DPS_AUTO_EMPTY,
     CONF_DEVICE_ID,
     CONF_LOCAL_KEY,
     CONF_MAC,
@@ -577,6 +578,10 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Set suction power level (gentle, normal, strong)."""
         await self._async_send_command(self._send_single_value, DPS_SUCTION, suction)
 
+    async def async_set_auto_empty(self, runs: int) -> None:
+        """Set after how many cleaning runs the dock empties the bin (0 = off)."""
+        await self._async_send_command(self._send_single_value, DPS_AUTO_EMPTY, runs)
+
     async def async_set_matrix_mode(self, enabled: bool) -> None:
         """Turn the matrix (criss-cross) cleaning pattern on or off."""
         await self._async_send_command(
@@ -651,6 +656,11 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def suction_level(self) -> str | None:
         """Get current suction level."""
         return self.data.get(DPS_SUCTION) if self.data else None
+
+    @property
+    def auto_empty_runs(self) -> int | None:
+        """Return the auto-empty setting, or None if the vacuum lacks it."""
+        return self.data.get(DPS_AUTO_EMPTY) if self.data else None
 
     @property
     def matrix_mode(self) -> bool | None:
