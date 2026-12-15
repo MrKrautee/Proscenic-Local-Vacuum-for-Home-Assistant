@@ -85,9 +85,9 @@ type ProscenicConfigEntry = ConfigEntry[ProscenicLocalCoordinator]
 
 PROBE_NOTIFICATION_TITLE = "Proscenic room search"
 PROBE_STARTED_MESSAGE = (
-    "Searching rooms. The vacuum leaves the dock briefly for every room ID and "
+    "Searching rooms. The vacuum drives to one room after another and "
     "the Proscenic app shows \"room not reachable\" for IDs it cannot reach. "
-    "This takes a few minutes."
+    "This takes a minute or two."
 )
 PROBE_FINISHED_MESSAGE = (
     "Room search finished.\n\n"

@@ -206,12 +206,13 @@ the vacuum, so it shows up in the Proscenic app too, and stored in the room list
 
 The vacuum has no local command that returns its full room list. To find all rooms at
 once, press **Search rooms** (a configuration button on the device page) while the vacuum
-is docked. It starts a room job for each ID from 1 upwards: the vacuum either starts
-(the room is added and the vacuum is sent back right away) or reports "room not
-reachable" and returns by itself. The search stops after three unreachable IDs in a row
-(at ID 31 at the latest) and shows the result as a notification. Expect the vacuum to
-leave the dock briefly for every ID; the search takes a few minutes. For a confirmation
-before it starts, add the button to a dashboard with a tap action `confirmation`.
+is docked. It starts a room job for each ID from 1 upwards, one after another on a
+single trip: the vacuum either accepts the room (it is added) or reports "room not
+reachable" within a few seconds. The search stops after three unreachable IDs in a row
+(at ID 31 at the latest), sends the vacuum back to the dock and shows the result as a
+notification. Expect the vacuum to drive around a little; with six rooms the search takes
+about a minute and a half. For a confirmation before it starts, add the button to a
+dashboard with a tap action `confirmation`.
 
 "Not reachable" also covers rooms behind a door that was closed during the vacuum's last
 run: the map keeps the door closed until the vacuum drives there again. The search never
