@@ -1,17 +1,16 @@
 """Tests for finding rooms by trying room IDs."""
+import base64
+
+from protocol import build_room_clean_command
 from room_probe import (
     ROOM_NOT_REACHABLE_NOTICE,
     ProbeObserver,
     ProbeResult,
     probe_rooms,
+    room_selection_echo,
 )
 
-REACHABLE_ROOM_PUSHES = [
-    {"dps": {"198": 20003}},
-    {"dps": {"5": "select_room", "4": "select_room", "1": True}},
-]
-UNREACHABLE_ROOM_PUSHES = [
-    {"dps": {"5": "select_room", "4": "select_room", "1": True}},
+NOT_REACHABLE_PUSHES = [
     {"dps": {"199": ROOM_NOT_REACHABLE_NOTICE}},
     {"dps": {"5": "goto_charge", "3": True}},
 ]
@@ -29,75 +28,97 @@ class FakeClock:
 
 
 class FakeVacuum:
-    """Replays pushed messages per room ID and records what was written."""
+    """Answers room commands like the Q20 Plus and records what was written.
+
+    The command returns the 0x15 echo. The status turns to select_room only
+    when the vacuum was not on a room job already, as measured on the device.
+    """
 
     def __init__(self, reachable_rooms: set[int]) -> None:
         self.reachable_rooms = reachable_rooms
         self.writes: list[tuple[int, object]] = []
+        self.status = "charging"
         self._pending: list[dict] = []
 
-    def set_value(self, index: int, value: object) -> None:
+    def set_value(self, index: int, value: object) -> dict | None:
         self.writes.append((index, value))
-        if index == 15:
-            room_id = int(str(value).removeprefix("room-"))
-            pushes = (
-                REACHABLE_ROOM_PUSHES
-                if room_id in self.reachable_rooms
-                else UNREACHABLE_ROOM_PUSHES
-            )
-            self._pending = list(pushes)
+        if index == 3:
+            self.status = "goto_charge"
+            return None
+        self._pending = []
+        if self.status != "select_room":
+            self.status = "select_room"
+            self._pending.append({"dps": {"5": "select_room"}})
+        if _room_id(value) not in self.reachable_rooms:
+            self._pending += NOT_REACHABLE_PUSHES
+            self.status = "goto_charge"
+        return {"dps": {"15": room_selection_echo(str(value))}}
 
     def receive(self) -> dict | None:
         return self._pending.pop(0) if self._pending else None
 
     @property
     def probed_room_ids(self) -> list[int]:
-        return [
-            int(str(value).removeprefix("room-"))
-            for index, value in self.writes
-            if index == 15
-        ]
+        return [_room_id(value) for index, value in self.writes if index == 15]
+
+
+def _room_id(command: object) -> int:
+    return base64.b64decode(str(command))[-2]
 
 
 def _no_sleep(_seconds: float) -> None:
     pass
 
 
-def _room_command(room_ids: list[int]) -> str:
-    return f"room-{room_ids[0]}"
-
-
 def _probe(vacuum: FakeVacuum, **kwargs) -> dict[int, ProbeResult]:
     return probe_rooms(
-        vacuum, _room_command, clock=FakeClock(), sleep=_no_sleep, **kwargs
+        vacuum, build_room_clean_command, clock=FakeClock(), sleep=_no_sleep, **kwargs
     )
 
 
-def test_observer_reports_reachable_room():
+def test_echo_matches_the_captured_report():
+    # Room 2 selected from the app: command qgAEFAEBAhg=, report qgAEFQEBAhk=.
+    assert room_selection_echo(build_room_clean_command([2])) == "qgAEFQEBAhk="
+
+
+def test_echo_of_something_else_is_none():
+    assert room_selection_echo("not base64!") is None
+    assert room_selection_echo("qgABFRU=") is None  # a query, not a command
+
+
+def test_observer_counts_select_room_as_reachable():
     observer = ProbeObserver()
-    for push in REACHABLE_ROOM_PUSHES:
-        observer.update(push["dps"])
+    observer.update({"5": "select_room"})
     assert observer.result is ProbeResult.REACHABLE
 
 
-def test_observer_reports_unreachable_room_even_though_it_started():
-    observer = ProbeObserver()
-    for push in UNREACHABLE_ROOM_PUSHES:
-        observer.update(push["dps"])
-    assert observer.result is ProbeResult.UNREACHABLE
+def test_observer_counts_the_echo_as_reachable():
+    command = build_room_clean_command([2])
+    observer = ProbeObserver(room_selection_echo(command))
+    observer.update({"15": "qgAEFQEBAhk="})
+    assert observer.result is ProbeResult.REACHABLE
 
 
-def test_observer_without_reaction():
-    observer = ProbeObserver()
-    observer.update({"8": 90})
+def test_observer_ignores_the_echo_of_another_room():
+    observer = ProbeObserver(room_selection_echo(build_room_clean_command([3])))
+    observer.update({"15": "qgAEFQEBAhk="})
     assert observer.result is ProbeResult.NO_REACTION
 
 
-def test_probe_classifies_each_id():
-    results = _probe(FakeVacuum(reachable_rooms={1, 3}))
+def test_not_reachable_wins_over_a_started_job():
+    observer = ProbeObserver()
+    observer.update({"5": "select_room"})
+    observer.update({"199": ROOM_NOT_REACHABLE_NOTICE})
+    assert observer.result is ProbeResult.UNREACHABLE
+
+
+def test_probe_classifies_rooms_on_one_trip():
+    # Rooms 2 and 3 follow while the vacuum is already on a room job, so only
+    # the echo tells that they were accepted.
+    results = _probe(FakeVacuum(reachable_rooms={1, 2, 3}))
     assert results == {
         1: ProbeResult.REACHABLE,
-        2: ProbeResult.UNREACHABLE,
+        2: ProbeResult.REACHABLE,
         3: ProbeResult.REACHABLE,
         4: ProbeResult.UNREACHABLE,
         5: ProbeResult.UNREACHABLE,
@@ -105,10 +126,25 @@ def test_probe_classifies_each_id():
     }
 
 
-def test_probe_sends_vacuum_home_after_each_reachable_room():
-    vacuum = FakeVacuum(reachable_rooms={1})
-    _probe(vacuum, stop_after_unreachable=1)
-    assert vacuum.writes == [(15, "room-1"), (3, True), (15, "room-2")]
+def test_probe_sends_vacuum_home_only_at_the_end():
+    vacuum = FakeVacuum(reachable_rooms={1, 2})
+    _probe(vacuum)
+    home_writes = [write for write in vacuum.writes if write[0] == 3]
+    assert home_writes == [(3, True)]
+    assert vacuum.writes[-1] == (3, True)
+
+
+def test_probe_sends_vacuum_home_when_it_fails():
+    class BrokenVacuum(FakeVacuum):
+        def receive(self) -> dict | None:
+            raise ConnectionError
+
+    vacuum = BrokenVacuum(reachable_rooms={1})
+    try:
+        _probe(vacuum)
+    except ConnectionError:
+        pass
+    assert vacuum.writes[-1] == (3, True)
 
 
 def test_probe_bridges_a_gap_of_two_ids():

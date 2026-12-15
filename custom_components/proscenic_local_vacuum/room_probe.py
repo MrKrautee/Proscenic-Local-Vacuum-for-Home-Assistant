@@ -12,16 +12,22 @@ as blocked, for example behind a door that was closed during the last run; the
 vacuum keeps that until it drives there again. So an unreachable ID is never
 treated as proof that a room does not exist.
 
-A reachable room is sent back to the dock right away. The probe drives the
-vacuum briefly out of the dock for every ID, so it is meant for a one-time
-setup, started by the user. Room IDs usually start at 1 with few gaps (merging
-or splitting rooms leaves some), so the probe stops after a run of unreachable
-IDs instead of trying every possible ID.
+The vacuum accepts a new room command while it is still driving to the last
+one; it then confirms with the 0x15 echo but does not report ``select_room``
+again. So the echo counts as acceptance too, and the vacuum is sent back to the
+dock only once, after the last ID. The probe drives the vacuum out of the dock,
+so it is meant for a one-time setup, started by the user.
+
+Room IDs usually start at 1 with few gaps (merging or splitting rooms leaves
+some), so the probe stops after a run of unreachable IDs instead of trying
+every possible ID.
 
 This module has no Home Assistant dependencies so it can be unit tested on its own.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 from collections.abc import Callable
 from enum import Enum
 import time
@@ -39,8 +45,12 @@ FIRST_ROOM_ID = 1
 MAX_PROBE_ROOM_ID = 31
 # A gap of two IDs was seen on a real map (5 and 6 gone after merging rooms).
 STOP_AFTER_UNREACHABLE = 3
-PROBE_TIMEOUT = 10.0  # seconds; the not-reachable notice arrived after 1-6 s
-SETTLE_TIME = 3.0  # seconds between two IDs, so the vacuum can turn back
+PROBE_TIMEOUT = 7.0  # seconds; the not-reachable notice arrived after 1-6 s
+SETTLE_TIME = 1.0  # seconds between two IDs
+
+_ROOM_CLEAN_COMMAND = 0x14
+_ROOM_SELECTION_REPORT = 0x15
+_V1_COMMAND_INDEX = 3  # AA | length (2 bytes) | command
 
 
 class ProbeResult(Enum):
@@ -51,17 +61,37 @@ class ProbeResult(Enum):
     NO_REACTION = "no_reaction"
 
 
-class ProbeObserver:
-    """Classify the vacuum's pushed DPS updates after a room clean command."""
+def room_selection_echo(command: str) -> str | None:
+    """Return the 0x15 echo the vacuum sends for a v1 room clean command."""
+    try:
+        frame = bytearray(base64.b64decode(command, validate=True))
+    except (binascii.Error, ValueError):
+        return None
+    is_room_command = (
+        len(frame) > _V1_COMMAND_INDEX + 1
+        and frame[_V1_COMMAND_INDEX] == _ROOM_CLEAN_COMMAND
+    )
+    if not is_room_command:
+        return None
+    frame[_V1_COMMAND_INDEX] = _ROOM_SELECTION_REPORT
+    frame[-1] = sum(frame[_V1_COMMAND_INDEX:-1]) & 0xFF
+    return base64.b64encode(bytes(frame)).decode()
 
-    def __init__(self) -> None:
+
+class ProbeObserver:
+    """Classify the vacuum's DPS updates after a room clean command."""
+
+    def __init__(self, expected_echo: str | None = None) -> None:
         """Start without any observed reaction."""
+        self.expected_echo = expected_echo
         self.started = False
         self.not_reachable = False
 
     def update(self, dps: dict[str, Any]) -> None:
-        """Feed one pushed DPS update."""
+        """Feed one DPS update, pushed or returned by the command."""
         if dps.get(DPS_STATUS) == STATUS_SELECT_ROOM:
+            self.started = True
+        if self.expected_echo and dps.get(DPS_COMMAND_TRANS) == self.expected_echo:
             self.started = True
         if dps.get(DPS_NOTICE) == ROOM_NOT_REACHABLE_NOTICE:
             self.not_reachable = True
@@ -96,21 +126,23 @@ def probe_rooms(
     """Try room IDs from 1 upwards and return what the vacuum did (blocking).
 
     Stops after ``stop_after_unreachable`` IDs in a row that are not reachable,
-    or at ``max_room_id``. The vacuum is sent back after every reachable room.
+    or at ``max_room_id``, then sends the vacuum back to the dock.
     """
     results: dict[int, ProbeResult] = {}
     misses_in_a_row = 0
-    for room_id in range(FIRST_ROOM_ID, max_room_id + 1):
-        result = _probe_room(device, build_room_command, room_id, timeout, clock)
-        results[room_id] = result
-        if result is ProbeResult.REACHABLE:
-            device.set_value(int(DPS_RETURN_HOME), True)
-            misses_in_a_row = 0
-        else:
-            misses_in_a_row += 1
-        sleep(SETTLE_TIME)
-        if misses_in_a_row >= stop_after_unreachable:
-            break
+    try:
+        for room_id in range(FIRST_ROOM_ID, max_room_id + 1):
+            result = _probe_room(device, build_room_command, room_id, timeout, clock)
+            results[room_id] = result
+            if result is ProbeResult.REACHABLE:
+                misses_in_a_row = 0
+            else:
+                misses_in_a_row += 1
+            if misses_in_a_row >= stop_after_unreachable:
+                break
+            sleep(SETTLE_TIME)
+    finally:
+        device.set_value(int(DPS_RETURN_HOME), True)
     return results
 
 
@@ -121,11 +153,15 @@ def _probe_room(
     timeout: float,
     clock: Callable[[], float],
 ) -> ProbeResult:
-    device.set_value(int(DPS_COMMAND_TRANS), build_room_command([room_id]))
-    observer = ProbeObserver()
+    command = build_room_command([room_id])
+    observer = ProbeObserver(room_selection_echo(command))
+    _feed(observer, device.set_value(int(DPS_COMMAND_TRANS), command))
     deadline = clock() + timeout
     while clock() < deadline and not observer.not_reachable:
-        message = device.receive()
-        if isinstance(message, dict) and isinstance(message.get("dps"), dict):
-            observer.update(message["dps"])
+        _feed(observer, device.receive())
     return observer.result
+
+
+def _feed(observer: ProbeObserver, message: Any) -> None:
+    if isinstance(message, dict) and isinstance(message.get("dps"), dict):
+        observer.update(message["dps"])
