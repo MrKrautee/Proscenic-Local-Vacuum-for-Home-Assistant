@@ -57,6 +57,7 @@ from .protocol import (
     build_zone_clean_command,
     parse_room_selection,
 )
+from .room_probe import PROBE_ROOM_IDS, ProbeResult, probe_rooms
 from .zone_chain import FollowUpAction, FollowUpZoneTracker
 
 _LOGGER = logging.getLogger(__name__)
@@ -129,6 +130,7 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.zones: list[MapTarget] = get_zones(entry)
         self._room_listeners: list[Callable[[], None]] = []
         self._last_status: str | None = None
+        self.probing_rooms = False
         self._zone_chain_task: asyncio.Task[None] | None = None
 
     def _create_device(self) -> tinytuya.Device:
@@ -281,6 +283,43 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("No room selection in query response: %s", result)
             return
         self._async_add_rooms(selection.room_ids)
+
+    async def async_probe_rooms(self) -> None:
+        """Find rooms by starting a room job for each candidate ID.
+
+        Drives the vacuum briefly out of the dock for every ID, see room_probe.
+        """
+        if self.probing_rooms:
+            _LOGGER.debug("Room probe already running")
+            return
+        self.probing_rooms = True
+        try:
+            async with self._lock:
+                results = await self.hass.async_add_executor_job(self._probe_rooms)
+        finally:
+            self.probing_rooms = False
+
+        _LOGGER.info(
+            "Room probe: %s",
+            ", ".join(f"{room}={result.value}" for room, result in results.items()),
+        )
+        if all(result is ProbeResult.NO_REACTION for result in results.values()):
+            raise HomeAssistantError("The vacuum did not react to the room probe")
+        self._async_add_rooms(
+            tuple(
+                room_id
+                for room_id, result in results.items()
+                if result is ProbeResult.EXISTS
+            )
+        )
+
+    def _probe_rooms(self) -> dict[int, ProbeResult]:
+        device = self._create_device()
+        device.set_socketPersistent(True)
+        try:
+            return probe_rooms(device, PROBE_ROOM_IDS, build_room_clean_command)
+        finally:
+            device.close()
 
     @callback
     def _async_add_rooms(self, room_ids: tuple[int, ...]) -> None:

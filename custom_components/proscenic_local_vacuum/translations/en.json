@@ -97,6 +97,11 @@
     }
   },
   "entity": {
+    "button": {
+      "search_rooms": {
+        "name": "Search rooms"
+      }
+    },
     "select": {
       "suction": {
         "name": "Suction power",

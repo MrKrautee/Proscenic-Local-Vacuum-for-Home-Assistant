@@ -30,6 +30,7 @@ ROOM_NOT_FOUND_NOTICE = 21015
 
 PROBE_ROOM_IDS = range(1, 11)
 PROBE_TIMEOUT = 10.0  # seconds; the not-found notice arrived after ~5 s
+SETTLE_TIME = 3.0  # seconds between two IDs, so the vacuum can turn back
 
 
 class ProbeResult(Enum):
@@ -79,6 +80,7 @@ def probe_rooms(
     build_room_command: Callable[[list[int]], str],
     timeout: float = PROBE_TIMEOUT,
     clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> dict[int, ProbeResult]:
     """Try each room ID and return what the vacuum did (blocking).
 
@@ -96,4 +98,5 @@ def probe_rooms(
         results[room_id] = observer.result
         if observer.result is ProbeResult.EXISTS:
             device.set_value(int(DPS_RETURN_HOME), True)
+        sleep(SETTLE_TIME)
     return results

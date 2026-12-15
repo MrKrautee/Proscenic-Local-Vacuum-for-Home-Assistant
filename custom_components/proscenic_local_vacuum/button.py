@@ -1,8 +1,8 @@
-"""Buttons that start cleaning a configured room or saved zone."""
+"""Buttons that clean a room or saved zone, and one that searches for rooms."""
 from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
-from homeassistant.const import Platform
+from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -25,11 +25,10 @@ async def async_setup_entry(
     entry: ProscenicConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up one button per configured room and saved zone."""
+    """Set up the room search button and one button per room and saved zone."""
     coordinator = entry.runtime_data
-    buttons: list[ButtonEntity] = [
-        ProscenicRoomButton(coordinator, room) for room in coordinator.rooms
-    ]
+    buttons: list[ButtonEntity] = [ProscenicSearchRoomsButton(coordinator)]
+    buttons += [ProscenicRoomButton(coordinator, room) for room in coordinator.rooms]
     buttons += [ProscenicZoneButton(coordinator, zone) for zone in coordinator.zones]
     _remove_stale_buttons(hass, entry, {button.unique_id for button in buttons})
     async_add_entities(buttons)
@@ -61,6 +60,22 @@ def _remove_stale_buttons(
             and entity_entry.unique_id not in current_unique_ids
         ):
             registry.async_remove(entity_entry.entity_id)
+
+
+class ProscenicSearchRoomsButton(ProscenicLocalEntity, ButtonEntity):
+    """Finds the vacuum's rooms by trying room IDs; see room_probe."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_translation_key = "search_rooms"
+
+    def __init__(self, coordinator: ProscenicLocalCoordinator) -> None:
+        """Initialize the button."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.device_id}_search_rooms"
+
+    async def async_press(self) -> None:
+        """Search for rooms; found rooms get their own buttons."""
+        await self.coordinator.async_probe_rooms()
 
 
 class ProscenicRoomButton(ProscenicLocalEntity, ButtonEntity):

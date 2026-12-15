@@ -51,6 +51,10 @@ class FakeVacuum:
         return self._pending.pop(0) if self._pending else None
 
 
+def _no_sleep(_seconds: float) -> None:
+    pass
+
+
 def _room_command(room_ids: list[int]) -> str:
     return f"room-{room_ids[0]}"
 
@@ -77,7 +81,7 @@ def test_observer_without_reaction():
 
 def test_probe_rooms_classifies_each_id():
     vacuum = FakeVacuum(existing_rooms={1, 3})
-    results = probe_rooms(vacuum, [1, 2, 3], _room_command, clock=FakeClock())
+    results = probe_rooms(vacuum, [1, 2, 3], _room_command, clock=FakeClock(), sleep=_no_sleep)
     assert results == {
         1: ProbeResult.EXISTS,
         2: ProbeResult.MISSING,
@@ -87,7 +91,7 @@ def test_probe_rooms_classifies_each_id():
 
 def test_probe_rooms_sends_vacuum_home_after_each_existing_room():
     vacuum = FakeVacuum(existing_rooms={1, 3})
-    probe_rooms(vacuum, [1, 2, 3], _room_command, clock=FakeClock())
+    probe_rooms(vacuum, [1, 2, 3], _room_command, clock=FakeClock(), sleep=_no_sleep)
     assert vacuum.writes == [
         (15, "room-1"),
         (3, True),
