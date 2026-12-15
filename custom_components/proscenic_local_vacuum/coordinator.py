@@ -9,6 +9,7 @@ from typing import Any
 
 import tinytuya
 
+from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
@@ -25,6 +26,7 @@ from .const import (
     CONF_POLL_INTERVAL,
     CONF_PROTOCOL_VERSION,
     CONF_ROOMS,
+    CONF_UNREACHABLE_ROOMS,
     CONF_ZONES,
     DEFAULT_POLL_INTERVAL,
     DEFAULT_PROTOCOL_VERSION,
@@ -59,7 +61,7 @@ from .protocol import (
     build_zone_clean_command,
     parse_room_selection,
 )
-from .room_probe import PROBE_ROOM_IDS, ProbeResult, probe_rooms
+from .room_probe import ProbeResult, probe_rooms
 from .zone_chain import FollowUpAction, FollowUpZoneTracker
 
 _LOGGER = logging.getLogger(__name__)
@@ -79,6 +81,31 @@ FINISHED_STATUSES = (STATUS_GOTO_CHARGE, STATUS_CHARGING, STATUS_CHARGE_DONE)
 HOST_RESOLVE_COOLDOWN = timedelta(minutes=5)
 
 type ProscenicConfigEntry = ConfigEntry[ProscenicLocalCoordinator]
+
+
+PROBE_NOTIFICATION_TITLE = "Proscenic room search"
+PROBE_STARTED_MESSAGE = (
+    "Searching rooms. The vacuum leaves the dock briefly for every room ID and "
+    "the Proscenic app shows \"room not reachable\" for IDs it cannot reach. "
+    "This takes a few minutes."
+)
+PROBE_FINISHED_MESSAGE = (
+    "Room search finished.\n\n"
+    "Reachable rooms: {reachable}\n\n"
+    "Not reachable: {unreachable}\n\n"
+    "A room behind a door that was closed during the last run counts as not "
+    "reachable until the vacuum has driven there again. Add such rooms under "
+    "Configure, or search again later."
+)
+PROBE_FAILED_MESSAGE = "Room search failed: the vacuum did not react."
+
+
+def _ids_with(results: dict[int, ProbeResult], wanted: ProbeResult) -> tuple[int, ...]:
+    return tuple(room_id for room_id, result in results.items() if result is wanted)
+
+
+def _format_ids(room_ids: tuple[int, ...]) -> str:
+    return ", ".join(str(room_id) for room_id in room_ids) or "none"
 
 
 def get_poll_interval(entry: ConfigEntry) -> timedelta:
@@ -133,6 +160,9 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._room_listeners: list[Callable[[], None]] = []
         self._last_status: str | None = None
         self.probing_rooms = False
+        self._unreachable_room_ids: set[int] = set(
+            entry.options.get(CONF_UNREACHABLE_ROOMS, [])
+        )
         self._zone_chain_task: asyncio.Task[None] | None = None
 
     def _create_device(self) -> tinytuya.Device:
@@ -290,14 +320,31 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Find rooms by starting a room job for each candidate ID.
 
         Drives the vacuum briefly out of the dock for every ID, see room_probe.
+        Reachable rooms are added; unreachable IDs are only kept out of room
+        discovery, since a closed door makes an existing room unreachable too.
+
+        Raises:
+            HomeAssistantError: If the vacuum did not react at all.
         """
         if self.probing_rooms:
             _LOGGER.debug("Room probe already running")
             return
         self.probing_rooms = True
+        self._async_notify_probe(PROBE_STARTED_MESSAGE)
         try:
             async with self._lock:
                 results = await self.hass.async_add_executor_job(self._probe_rooms)
+                reachable = _ids_with(results, ProbeResult.REACHABLE)
+                unreachable = _ids_with(results, ProbeResult.UNREACHABLE)
+                # Saved before the lock is released: discovery queries queued
+                # during the probe would otherwise see the last probed ID.
+                self._unreachable_room_ids = (
+                    self._unreachable_room_ids | set(unreachable)
+                ) - set(reachable)
+                self._async_save_rooms(self.rooms)
+        except Exception:
+            self._async_notify_probe(PROBE_FAILED_MESSAGE)
+            raise
         finally:
             self.probing_rooms = False
 
@@ -305,21 +352,31 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "Room probe: %s",
             ", ".join(f"{room}={result.value}" for room, result in results.items()),
         )
-        if all(result is ProbeResult.NO_REACTION for result in results.values()):
+        if not reachable and not unreachable:
+            self._async_notify_probe(PROBE_FAILED_MESSAGE)
             raise HomeAssistantError("The vacuum did not react to the room probe")
-        self._async_add_rooms(
-            tuple(
-                room_id
-                for room_id, result in results.items()
-                if result is ProbeResult.EXISTS
+        self._async_add_rooms(reachable)
+        self._async_notify_probe(
+            PROBE_FINISHED_MESSAGE.format(
+                reachable=_format_ids(reachable),
+                unreachable=_format_ids(unreachable),
             )
+        )
+
+    @callback
+    def _async_notify_probe(self, message: str) -> None:
+        persistent_notification.async_create(
+            self.hass,
+            message,
+            title=PROBE_NOTIFICATION_TITLE,
+            notification_id=f"{DOMAIN}_{self.device_id}_room_search",
         )
 
     def _probe_rooms(self) -> dict[int, ProbeResult]:
         device = self._create_device()
         device.set_socketPersistent(True)
         try:
-            return probe_rooms(device, PROBE_ROOM_IDS, build_room_clean_command)
+            return probe_rooms(device, build_room_clean_command)
         finally:
             device.close()
 
@@ -343,11 +400,19 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _async_save_rooms(self, rooms: list[MapTarget]) -> None:
         self.rooms = rooms
         # No update listener is registered, so this does not reload the entry.
-        options = {**self.config_entry.options, CONF_ROOMS: targets_to_options(rooms)}
+        options = {
+            **self.config_entry.options,
+            CONF_ROOMS: targets_to_options(rooms),
+            CONF_UNREACHABLE_ROOMS: sorted(self._unreachable_room_ids),
+        }
         self.hass.config_entries.async_update_entry(self.config_entry, options=options)
 
     @callback
     def _async_add_rooms(self, room_ids: tuple[int, ...]) -> None:
+        # The vacuum reports any selected ID, even one it could not reach.
+        room_ids = tuple(
+            room_id for room_id in room_ids if room_id not in self._unreachable_room_ids
+        )
         rooms = add_discovered_rooms(self.rooms, room_ids)
         if rooms == self.rooms:
             return

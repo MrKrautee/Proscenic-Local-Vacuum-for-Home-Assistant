@@ -13,6 +13,8 @@ CONF_PROTOCOL_VERSION: Final = "protocol_version"
 CONF_POLL_INTERVAL: Final = "poll_interval"
 CONF_ROOMS: Final = "rooms"
 CONF_ZONES: Final = "zones"
+# Room IDs the last room search could not reach; kept out of room discovery.
+CONF_UNREACHABLE_ROOMS: Final = "unreachable_rooms"
 
 # Default values
 DEFAULT_PROTOCOL_VERSION: Final = 3.3

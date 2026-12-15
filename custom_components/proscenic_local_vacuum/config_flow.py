@@ -27,6 +27,7 @@ from .const import (
     CONF_POLL_INTERVAL,
     CONF_PROTOCOL_VERSION,
     CONF_ROOMS,
+    CONF_UNREACHABLE_ROOMS,
     CONF_ZONES,
     DEFAULT_NAME,
     DEFAULT_POLL_INTERVAL,
@@ -523,8 +524,18 @@ class ProscenicLocalOptionsFlow(OptionsFlowWithReload):
                     errors[key] = f"invalid_{key}"
                     error_messages.append(f"{key}: {err}")
             if not errors:
+                # The room search state is not editable here but must survive.
+                hidden = {
+                    key: options[key]
+                    for key in (CONF_UNREACHABLE_ROOMS,)
+                    if key in options
+                }
                 return self.async_create_entry(
-                    data={CONF_POLL_INTERVAL: user_input[CONF_POLL_INTERVAL], **parsed}
+                    data={
+                        CONF_POLL_INTERVAL: user_input[CONF_POLL_INTERVAL],
+                        **parsed,
+                        **hidden,
+                    }
                 )
 
         schema: dict[Any, Any] = {
