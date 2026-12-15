@@ -110,6 +110,14 @@
           "normal": "Normal",
           "strong": "Strong"
         }
+      },
+      "passes": {
+        "name": "Cleaning passes",
+        "state": {
+          "auto": "Auto (2 with matrix mode)",
+          "1": "1",
+          "2": "2"
+        }
       }
     },
     "sensor": {

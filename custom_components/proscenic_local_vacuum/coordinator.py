@@ -160,6 +160,8 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._room_listeners: list[Callable[[], None]] = []
         self._last_status: str | None = None
         self.probing_rooms = False
+        # Pass count for room buttons from the passes select; None = automatic.
+        self.button_passes: int | None = None
         self._unreachable_room_ids: set[int] = set(
             entry.options.get(CONF_UNREACHABLE_ROOMS, [])
         )

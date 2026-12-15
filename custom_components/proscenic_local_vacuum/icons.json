@@ -8,6 +8,9 @@
     "select": {
       "suction": {
         "default": "mdi:fan"
+      },
+      "passes": {
+        "default": "mdi:repeat"
       }
     },
     "sensor": {

@@ -4,7 +4,9 @@ from __future__ import annotations
 from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
 
+from .cleaning_passes import PASSES_AUTO, PASSES_OPTIONS, passes_from_option
 from .const import FAN_SPEEDS
 from .coordinator import ProscenicConfigEntry, ProscenicLocalCoordinator
 from .entity import ProscenicLocalEntity
@@ -16,7 +18,10 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up Proscenic Local selects from a config entry."""
-    async_add_entities([ProscenicSuctionSelect(entry.runtime_data)])
+    coordinator = entry.runtime_data
+    async_add_entities(
+        [ProscenicSuctionSelect(coordinator), ProscenicPassesSelect(coordinator)]
+    )
 
 
 class ProscenicSuctionSelect(ProscenicLocalEntity, SelectEntity):
@@ -39,3 +44,37 @@ class ProscenicSuctionSelect(ProscenicLocalEntity, SelectEntity):
     async def async_select_option(self, option: str) -> None:
         """Set the suction level."""
         await self.coordinator.async_set_suction(option)
+
+
+class ProscenicPassesSelect(ProscenicLocalEntity, SelectEntity, RestoreEntity):
+    """Cleaning passes for the room buttons, kept in Home Assistant.
+
+    The vacuum takes the pass count with every room job, so there is no device
+    state to read; the choice is restored after a restart instead. "auto" uses
+    two passes in matrix mode and one otherwise.
+    """
+
+    _attr_translation_key = "passes"
+    _attr_options = PASSES_OPTIONS
+
+    def __init__(self, coordinator: ProscenicLocalCoordinator) -> None:
+        """Initialize the select."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.device_id}_passes"
+        self._attr_current_option = PASSES_AUTO
+
+    async def async_added_to_hass(self) -> None:
+        """Restore the last choice."""
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        if last_state is not None and last_state.state in self.options:
+            self._apply(last_state.state)
+
+    async def async_select_option(self, option: str) -> None:
+        """Use the chosen pass count for the next room jobs."""
+        self._apply(option)
+        self.async_write_ha_state()
+
+    def _apply(self, option: str) -> None:
+        self._attr_current_option = option
+        self.coordinator.button_passes = passes_from_option(option)

@@ -133,7 +133,9 @@ class ProscenicRoomButton(ProscenicLocalEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         """Start cleaning the room."""
-        await self.coordinator.async_clean_rooms([self._room_id])
+        await self.coordinator.async_clean_rooms(
+            [self._room_id], passes=self.coordinator.button_passes
+        )
 
 
 class ProscenicZoneButton(ProscenicLocalEntity, ButtonEntity):
