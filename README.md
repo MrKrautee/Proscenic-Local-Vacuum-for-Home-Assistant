@@ -140,8 +140,12 @@ data:
   passes: 1
 ```
 
-`passes` is optional. Without it, room jobs use two passes when [matrix mode](#matrix-mode)
-is on and one pass otherwise.
+`passes` (1 or 2) is optional. Without it, room jobs use two passes when
+[matrix mode](#matrix-mode) is on and one pass otherwise.
+
+The room buttons use the **Cleaning passes** select: *Auto* (two passes in matrix mode,
+one otherwise), *1* or *2*. Like the suction power it applies to every room button; the
+choice is kept in Home Assistant and restored after a restart.
 
 ### Zone cleaning
 
@@ -302,6 +306,7 @@ Entity IDs depend on the name you give the device; the examples below assume the
 | `sensor.proscenic_side_brush_remaining`| Side brush remaining life (hours)        |
 | `sensor.proscenic_filter_remaining`    | Filter remaining life (hours)            |
 | `select.proscenic_suction_power`       | Suction power (same as the fan speed)    |
+| `select.proscenic_cleaning_passes`     | Passes for the room buttons (auto/1/2)   |
 | `switch.proscenic_matrix_mode`         | Matrix cleaning pattern (if supported)   |
 
 The vacuum entity also exposes these attributes:
