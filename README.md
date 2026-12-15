@@ -197,8 +197,12 @@ deleted.
 Rooms are also **discovered automatically**: the integration asks the vacuum for its last
 room selection at startup and on every status change, so any room job, from Home Assistant
 or the Proscenic app, adds its rooms. Unknown rooms are added to the list as `Room <id>`
-and get a button right away. Rename them under **Configure** or on the button itself.
-Room names set in the app are not read.
+and get a button right away. Room names set in the app are not read.
+
+To rename a room, rename its button (button → settings → name). The new name is sent to
+the vacuum, so it shows up in the Proscenic app too, and stored in the room list under
+**Configure**. Names are cut to 19 bytes (fewer characters with umlauts). Renaming under
+**Configure** only changes the name in Home Assistant.
 
 The vacuum has no local command that returns its full room list. To find all rooms at
 once, press **Search rooms** (a configuration button on the device page) while the vacuum
