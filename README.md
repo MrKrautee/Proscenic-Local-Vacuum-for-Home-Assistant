@@ -15,15 +15,26 @@ A Home Assistant custom integration for **local control** of Proscenic robot vac
 - 🔗 **Rooms followed by a zone** - the vacuum turns around on its way back to the dock instead of docking first ([details](#rooms-followed-by-a-zone))
 - 🔘 One button per room and zone on the device page; rooms are discovered from the vacuum or found with a Search rooms button ([details](#room-and-zone-buttons))
 - 💨 Fan speed control (Gentle/Normal/Strong), also as a select on the device page
+- 🔁 Cleaning passes (auto/1/2) for the room buttons ([details](#room-cleaning))
+- ✏️ Renaming a room button renames the room in the Proscenic app too ([details](#room-and-zone-buttons))
 - #️⃣ Matrix mode switch on models that support it ([details](#matrix-mode))
 - 📊 Cleaning statistics (time, area)
 - 🔧 Consumables monitoring (brushes, filter)
 
 ## Supported Devices
 
-- Proscenic Q8 Robot Vacuum
-- Proscenic Q20 Plus (including room and zone cleaning)
-- Other Proscenic vacuums using Tuya protocol (may work, not tested)
+| Model | Status |
+| ----- | ------ |
+| Proscenic Q20 Plus | Tested with all features |
+| Proscenic Q8 | Basic functions supported by the original project; rooms, zones and matrix mode not tested |
+| Proscenic Q10 | Probably works (same Tuya data points and room command), not tested |
+| Proscenic M9 | Basic functions probably work; no matrix mode, not tested |
+| Proscenic Q20 (without Plus), Q30, X1 | Unknown |
+| Proscenic M8 Pro, 830P, 850T and older models | Not expected to work (different protocol) |
+
+The ratings for untested models come from published Tuya data point lists and other
+projects, not from real devices. If you own one of them, a report in the issues helps,
+whether it works or not.
 
 ## Requirements
 
@@ -370,6 +381,52 @@ automation:
           message: "Battery is at {{ states('sensor.proscenic_battery') }}%"
 ```
 
+### Clean the litter box area after the cat
+
+Cleans the bathroom (room 2) with the criss-cross matrix pattern a few minutes after the
+cat used a PetKit Pura Max 2, then the saved zone around the litter box, and turns matrix
+mode off again once the vacuum is back. The trigger entity comes from the PetKit
+integration; `sensor.pura_max_2_last_event` is an example, use the entity of your litter
+box that changes when the cat leaves. Room jobs use two passes in matrix mode, so the
+matrix pattern takes effect.
+
+```yaml
+automation:
+  - alias: "Clean the litter box area after use"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.pura_max_2_last_event
+    conditions:
+      - condition: state
+        entity_id: vacuum.proscenic
+        state: docked
+    actions:
+      # Give the cat time to leave and the litter box time to finish its cycle.
+      - delay: "00:03:00"
+      - action: switch.turn_on
+        target:
+          entity_id: switch.proscenic_matrix_mode
+      - action: proscenic_local_vacuum.clean_rooms
+        target:
+          entity_id: vacuum.proscenic
+        data:
+          room_ids: [2]
+          then_zone_id: 1
+      - wait_for_trigger:
+          - trigger: state
+            entity_id: vacuum.proscenic
+            to: docked
+            for: "00:00:30"
+        timeout: "02:00:00"
+      - action: switch.turn_off
+        target:
+          entity_id: switch.proscenic_matrix_mode
+```
+
+With `mode: single`, a new visit while the vacuum is still out is ignored; Home Assistant
+only notes "Already running" in the log.
+
 ## Troubleshooting
 
 ### Cannot connect to vacuum
@@ -399,6 +456,19 @@ Tuya devices on Wi-Fi can drop off the network intermittently. Try:
 - **Communication**: TCP port 6668 for control; UDP broadcasts for LAN rediscovery
 - **Polling**: Configurable (default 30 seconds)
 - **Dependencies**: tinytuya >= 1.12.0
+
+## Roadmap
+
+Ideas for later versions, not implemented yet:
+
+- **Two passes for zones**: the Proscenic app offers two passes for saved zones too. Once
+  the command is captured, the **Cleaning passes** select would apply to zone buttons and
+  to the zone that follows a room job, for example in the litter box automation.
+- **Discover saved zones**: the vacuum sends its zone definitions with their names when
+  the app connects, so zones could get their buttons without entering IDs by hand.
+- **Room names from the app**: the vacuum reports a renamed room with its name, but only
+  as a push; reading it needs a persistent connection.
+- **Inclusion in the default HACS repository list.**
 
 ## Contributing
 
