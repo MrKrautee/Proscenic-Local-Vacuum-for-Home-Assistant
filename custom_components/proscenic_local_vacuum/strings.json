@@ -114,7 +114,7 @@
       "passes": {
         "name": "Cleaning passes",
         "state": {
-          "auto": "Auto (2 with matrix mode)",
+          "auto": "Auto",
           "1": "1",
           "2": "2"
         }
