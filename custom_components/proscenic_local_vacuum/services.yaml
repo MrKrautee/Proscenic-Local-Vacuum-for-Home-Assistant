@@ -11,7 +11,7 @@ clean_rooms:
         text:
           multiple: true
     passes:
-      default: 1
+      example: 2
       selector:
         number:
           min: 1

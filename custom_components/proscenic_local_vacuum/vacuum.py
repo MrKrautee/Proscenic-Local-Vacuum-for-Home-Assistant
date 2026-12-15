@@ -57,7 +57,8 @@ _ZONE_ID = vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_ZONE_ID))
 
 CLEAN_ROOMS_SCHEMA: dict = {
     vol.Required(ATTR_ROOM_IDS): vol.All(cv.ensure_list, [_ROOM_ID], vol.Length(min=1)),
-    vol.Optional(ATTR_PASSES, default=1): vol.All(
+    # No default: the coordinator picks one or two passes from matrix mode.
+    vol.Optional(ATTR_PASSES): vol.All(
         vol.Coerce(int), vol.Range(min=1, max=MAX_BYTE)
     ),
     vol.Optional(ATTR_THEN_ZONE_ID): _ZONE_ID,
@@ -152,7 +153,10 @@ class ProscenicLocalVacuum(ProscenicLocalEntity, StateVacuumEntity):
         await self.coordinator.async_set_suction(fan_speed)
 
     async def async_clean_rooms(
-        self, room_ids: list[int], passes: int = 1, then_zone_id: int | None = None
+        self,
+        room_ids: list[int],
+        passes: int | None = None,
+        then_zone_id: int | None = None,
     ) -> None:
         """Clean the given rooms, optionally followed by a saved zone."""
         await _raise_as_validation_error(

@@ -141,7 +141,7 @@
         },
         "passes": {
           "name": "Passes",
-          "description": "How many times each room is cleaned."
+          "description": "How many times each room is cleaned. Defaults to 2 when matrix mode is on (the second pass runs across the first) and to 1 otherwise."
         },
         "then_zone_id": {
           "name": "Then clean zone",

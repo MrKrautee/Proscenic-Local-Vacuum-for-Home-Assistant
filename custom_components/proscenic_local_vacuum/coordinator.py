@@ -17,6 +17,7 @@ from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
+from .cleaning_passes import resolve_room_passes
 from .const import (
     CONF_DEVICE_ID,
     CONF_LOCAL_KEY,
@@ -218,17 +219,24 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     async def async_clean_rooms(
-        self, room_ids: list[int], passes: int = 1, then_zone_id: int | None = None
+        self,
+        room_ids: list[int],
+        passes: int | None = None,
+        then_zone_id: int | None = None,
     ) -> None:
         """Start cleaning the given rooms, optionally followed by a saved zone.
 
-        The follow-up zone is started as soon as the vacuum heads back to the
-        dock after the rooms, so it turns around instead of docking first.
+        Without an explicit pass count, matrix mode cleans two passes so the
+        second one runs across the first. The follow-up zone is started as soon
+        as the vacuum heads back to the dock after the rooms, so it turns
+        around instead of docking first.
 
         Raises:
             ValueError: If the room ids, passes or zone id are out of range.
         """
-        room_command = build_room_clean_command(room_ids, passes)
+        room_command = build_room_clean_command(
+            room_ids, resolve_room_passes(passes, self.matrix_mode)
+        )
         zone_command = (
             build_zone_clean_command(then_zone_id) if then_zone_id is not None else None
         )
