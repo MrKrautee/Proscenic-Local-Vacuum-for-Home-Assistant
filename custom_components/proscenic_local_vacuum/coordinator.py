@@ -45,8 +45,18 @@ from .const import (
     STATUS_SELECT_ROOM,
 )
 from .device import async_scan_lan, create_device, fetch_status
-from .map_targets import MapTarget, targets_from_options
-from .protocol import build_room_clean_command, build_zone_clean_command
+from .map_targets import (
+    MapTarget,
+    add_discovered_rooms,
+    targets_from_options,
+    targets_to_options,
+)
+from .protocol import (
+    build_room_clean_command,
+    build_room_selection_query,
+    build_zone_clean_command,
+    parse_room_selection,
+)
 from .zone_chain import FollowUpAction, FollowUpZoneTracker
 
 _LOGGER = logging.getLogger(__name__)
@@ -113,9 +123,12 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.warning("Invalid stored MAC ignored: %s", raw_mac)
         self._last_host_resolve_attempt: datetime | None = None
         self._lock = asyncio.Lock()
-        # Fixed for the lifetime of the entry; changing them reloads the entry.
+        # Editing rooms or zones in the options reloads the entry; rooms can
+        # also grow at runtime when the vacuum reports an unknown room.
         self.rooms: list[MapTarget] = get_rooms(entry)
         self.zones: list[MapTarget] = get_zones(entry)
+        self._room_listeners: list[Callable[[], None]] = []
+        self._last_status: str | None = None
         self._zone_chain_task: asyncio.Task[None] | None = None
 
     def _create_device(self) -> tinytuya.Device:
@@ -209,6 +222,81 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     return self._merge_dps(data)
 
             raise UpdateFailed(f"Error communicating with vacuum: {error}") from error
+
+    @callback
+    def async_setup_room_discovery(self) -> None:
+        """Learn rooms from the vacuum's room selection reports.
+
+        The vacuum has no local query for its room list, only for the last
+        room selection. It is queried once now and whenever a room job starts,
+        whether from Home Assistant or the Proscenic app.
+        """
+        self.config_entry.async_on_unload(
+            self.async_add_listener(self._async_check_room_job_started)
+        )
+        self._async_schedule_room_discovery()
+
+    @callback
+    def async_add_room_listener(
+        self, listener: Callable[[], None]
+    ) -> Callable[[], None]:
+        """Call listener whenever rooms were discovered; return an unsubscribe."""
+        self._room_listeners.append(listener)
+
+        def remove_listener() -> None:
+            self._room_listeners.remove(listener)
+
+        return remove_listener
+
+    @callback
+    def _async_check_room_job_started(self) -> None:
+        status = self.status
+        started = status == STATUS_SELECT_ROOM and self._last_status != status
+        self._last_status = status
+        if started:
+            self._async_schedule_room_discovery()
+
+    @callback
+    def _async_schedule_room_discovery(self) -> None:
+        self.config_entry.async_create_background_task(
+            self.hass, self.async_discover_rooms(), name=f"{DOMAIN} room discovery"
+        )
+
+    async def async_discover_rooms(self) -> None:
+        """Ask the vacuum for its last room selection and add unknown rooms."""
+        async with self._lock:
+            try:
+                result = await self.hass.async_add_executor_job(
+                    self._send_single_value,
+                    DPS_COMMAND_TRANS,
+                    build_room_selection_query(),
+                )
+            except Exception as err:  # tinytuya raises various socket errors
+                _LOGGER.debug("Room selection query failed: %s", err)
+                return
+
+        dps = result.get("dps") if isinstance(result, dict) else None
+        report = dps.get(DPS_COMMAND_TRANS) if isinstance(dps, dict) else None
+        if (selection := parse_room_selection(report)) is None:
+            _LOGGER.debug("No room selection in query response: %s", result)
+            return
+        self._async_add_rooms(selection.room_ids)
+
+    @callback
+    def _async_add_rooms(self, room_ids: tuple[int, ...]) -> None:
+        rooms = add_discovered_rooms(self.rooms, room_ids)
+        if rooms == self.rooms:
+            return
+        _LOGGER.info(
+            "Discovered rooms: %s",
+            ", ".join(room.name for room in rooms[len(self.rooms) :]),
+        )
+        self.rooms = rooms
+        # No update listener is registered, so this does not reload the entry.
+        options = {**self.config_entry.options, CONF_ROOMS: targets_to_options(rooms)}
+        self.hass.config_entries.async_update_entry(self.config_entry, options=options)
+        for listener in list(self._room_listeners):
+            listener()
 
     async def async_start_cleaning(self) -> None:
         """Start smart cleaning."""

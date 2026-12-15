@@ -85,6 +85,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ProscenicConfigEntry) ->
     coordinator = ProscenicLocalCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
+    coordinator.async_setup_room_discovery()
 
     # No update listener: the options and reconfigure flows reload the entry
     # themselves, and host updates from LAN rediscovery must not reload it.

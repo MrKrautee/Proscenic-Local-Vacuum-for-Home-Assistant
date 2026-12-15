@@ -34,6 +34,20 @@ async def async_setup_entry(
     _remove_stale_buttons(hass, entry, {button.unique_id for button in buttons})
     async_add_entities(buttons)
 
+    known_room_ids = {room.target_id for room in coordinator.rooms}
+
+    @callback
+    def add_discovered_room_buttons() -> None:
+        new_rooms = [
+            room for room in coordinator.rooms if room.target_id not in known_room_ids
+        ]
+        known_room_ids.update(room.target_id for room in new_rooms)
+        async_add_entities(ProscenicRoomButton(coordinator, room) for room in new_rooms)
+
+    entry.async_on_unload(
+        coordinator.async_add_room_listener(add_discovered_room_buttons)
+    )
+
 
 @callback
 def _remove_stale_buttons(
