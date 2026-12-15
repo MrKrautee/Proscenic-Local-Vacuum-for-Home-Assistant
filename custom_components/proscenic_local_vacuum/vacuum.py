@@ -17,6 +17,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .cleaning_passes import MAX_PASSES
 from .const import (
     ATTR_PASSES,
     ATTR_ROOM_IDS,
@@ -59,7 +60,7 @@ CLEAN_ROOMS_SCHEMA: dict = {
     vol.Required(ATTR_ROOM_IDS): vol.All(cv.ensure_list, [_ROOM_ID], vol.Length(min=1)),
     # No default: the coordinator picks one or two passes from matrix mode.
     vol.Optional(ATTR_PASSES): vol.All(
-        vol.Coerce(int), vol.Range(min=1, max=MAX_BYTE)
+        vol.Coerce(int), vol.Range(min=1, max=MAX_PASSES)
     ),
     vol.Optional(ATTR_THEN_ZONE_ID): _ZONE_ID,
 }
