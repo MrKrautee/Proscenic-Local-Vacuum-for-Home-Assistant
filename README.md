@@ -13,7 +13,7 @@ A Home Assistant custom integration for **local control** of Proscenic robot vac
 - 🚪 **Room cleaning** - clean one or more rooms of the saved map ([details](#room-cleaning))
 - 🔲 **Zone cleaning** - clean a zone saved in the Proscenic app ([details](#zone-cleaning))
 - 🔗 **Rooms followed by a zone** - the vacuum turns around on its way back to the dock instead of docking first ([details](#rooms-followed-by-a-zone))
-- 🔘 One button per configured room and zone on the device page ([details](#room-and-zone-buttons))
+- 🔘 One button per room and zone on the device page; rooms are discovered from the vacuum ([details](#room-and-zone-buttons))
 - 💨 Fan speed control (Gentle/Normal/Strong), also as a select on the device page
 - #️⃣ Matrix mode switch on models that support it ([details](#matrix-mode))
 - 📊 Cleaning statistics (time, area)
@@ -193,6 +193,13 @@ line in each field:
 Each room and zone gets a button on the device page that starts cleaning just that
 room or zone. Changing a list reloads the integration; buttons of removed entries are
 deleted.
+
+Rooms are also **discovered automatically**: whenever a room job starts, from Home
+Assistant or the Proscenic app, the integration asks the vacuum which rooms are selected.
+Unknown rooms are added to the list as `Room <id>` and get a button right away. Rename
+them under **Configure** or on the button itself. The vacuum has no local command that
+returns its full room list, so a room shows up after it was cleaned once; start each
+room once from the app to get all of them. Room names set in the app are not read.
 
 #### Generic vacuum action
 
