@@ -15,6 +15,7 @@ A Home Assistant custom integration for **local control** of Proscenic robot vac
 - 🔗 **Rooms followed by a zone** - the vacuum turns around on its way back to the dock instead of docking first ([details](#rooms-followed-by-a-zone))
 - 🔘 One button per configured room and zone on the device page ([details](#room-and-zone-buttons))
 - 💨 Fan speed control (Gentle/Normal/Strong)
+- #️⃣ Matrix mode switch on models that support it ([details](#matrix-mode))
 - 📊 Cleaning statistics (time, area)
 - 🔧 Consumables monitoring (brushes, filter)
 
@@ -207,6 +208,35 @@ data:
 
 `command: clean_zone` with `params: {zone_id: 1}` works the same way.
 
+### Matrix mode
+
+Vacuums that report the matrix cleaning pattern (DP 146, so far only verified on the
+Q20 Plus) get a **Matrix mode** switch. It is the same setting as in the Proscenic app.
+To use it for one job only, turn it on before starting and off once the vacuum is back
+on the dock:
+
+```yaml
+sequence:
+  - action: switch.turn_on
+    target:
+      entity_id: switch.proscenic_matrix_mode
+  - action: proscenic_local_vacuum.clean_rooms
+    target:
+      entity_id: vacuum.proscenic
+    data:
+      room_ids: [2]
+      then_zone_id: 1
+  - wait_for_trigger:
+      - trigger: state
+        entity_id: vacuum.proscenic
+        to: docked
+        for: "00:00:30"
+    timeout: "02:00:00"
+  - action: switch.turn_off
+    target:
+      entity_id: switch.proscenic_matrix_mode
+```
+
 ## Entities
 
 Entity IDs depend on the name you give the device; the examples below assume the name `Proscenic`.
@@ -220,6 +250,7 @@ Entity IDs depend on the name you give the device; the examples below assume the
 | `sensor.proscenic_main_brush_remaining`| Main brush remaining life (hours)        |
 | `sensor.proscenic_side_brush_remaining`| Side brush remaining life (hours)        |
 | `sensor.proscenic_filter_remaining`    | Filter remaining life (hours)            |
+| `switch.proscenic_matrix_mode`         | Matrix cleaning pattern (if supported)   |
 
 The vacuum entity also exposes these attributes:
 
