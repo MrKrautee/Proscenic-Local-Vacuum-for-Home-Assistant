@@ -14,7 +14,7 @@ A Home Assistant custom integration for **local control** of Proscenic robot vac
 - 🔲 **Zone cleaning** - clean a zone saved in the Proscenic app ([details](#zone-cleaning))
 - 🔗 **Rooms followed by a zone** - the vacuum turns around on its way back to the dock instead of docking first ([details](#rooms-followed-by-a-zone))
 - 🔘 One button per configured room and zone on the device page ([details](#room-and-zone-buttons))
-- 💨 Fan speed control (Gentle/Normal/Strong)
+- 💨 Fan speed control (Gentle/Normal/Strong), also as a select on the device page
 - #️⃣ Matrix mode switch on models that support it ([details](#matrix-mode))
 - 📊 Cleaning statistics (time, area)
 - 🔧 Consumables monitoring (brushes, filter)
@@ -215,6 +215,9 @@ Q20 Plus) get a **Matrix mode** switch. It is the same setting as in the Proscen
 To use it for one job only, turn it on before starting and off once the vacuum is back
 on the dock:
 
+The **Suction power** select can be set the same way, for example to `strong` for a
+single job.
+
 ```yaml
 sequence:
   - action: switch.turn_on
@@ -250,6 +253,7 @@ Entity IDs depend on the name you give the device; the examples below assume the
 | `sensor.proscenic_main_brush_remaining`| Main brush remaining life (hours)        |
 | `sensor.proscenic_side_brush_remaining`| Side brush remaining life (hours)        |
 | `sensor.proscenic_filter_remaining`    | Filter remaining life (hours)            |
+| `select.proscenic_suction_power`       | Suction power (same as the fan speed)    |
 | `switch.proscenic_matrix_mode`         | Matrix cleaning pattern (if supported)   |
 
 The vacuum entity also exposes these attributes:
