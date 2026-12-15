@@ -156,7 +156,9 @@ data:
 
 The room buttons use the **Cleaning passes** select: *Auto* (two passes in matrix mode,
 one otherwise), *1* or *2*. Like the suction power it applies to every room button; the
-choice is kept in Home Assistant and restored after a restart.
+choice is kept in Home Assistant and restored after a restart. The select sits in the
+**Configuration** section of the device page next to **Suction power**; like all
+configuration entities, both are left out of auto-generated dashboards.
 
 ### Zone cleaning
 

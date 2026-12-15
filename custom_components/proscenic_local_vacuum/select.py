@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity
+from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -27,6 +28,7 @@ async def async_setup_entry(
 class ProscenicSuctionSelect(ProscenicLocalEntity, SelectEntity):
     """Suction power level, the same setting as the vacuum's fan speed."""
 
+    _attr_entity_category = EntityCategory.CONFIG
     _attr_translation_key = "suction"
     _attr_options = FAN_SPEEDS
 
@@ -54,6 +56,7 @@ class ProscenicPassesSelect(ProscenicLocalEntity, SelectEntity, RestoreEntity):
     two passes in matrix mode and one otherwise.
     """
 
+    _attr_entity_category = EntityCategory.CONFIG
     _attr_translation_key = "passes"
     _attr_options = PASSES_OPTIONS
 
