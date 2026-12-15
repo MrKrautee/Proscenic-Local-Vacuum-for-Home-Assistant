@@ -509,11 +509,16 @@ Tuya devices on Wi-Fi can drop off the network intermittently. Try:
 
 Ideas for later versions, not implemented yet:
 
-- **Two passes for zones**: the Proscenic app offers two passes for saved zones too. Once
-  the command is captured, the **Cleaning passes** select would apply to zone buttons and
-  to the zone that follows a room job, for example in the litter box automation.
-- **Discover saved zones**: the vacuum sends its zone definitions with their names when
-  the app connects, so zones could get their buttons without entering IDs by hand.
+- **Cleaning passes for zones**: the **Cleaning passes** select should apply to zones
+  too, globally like for rooms, so zone buttons and the zone after a room job follow it
+  without a separate setting. To test first: whether the zone command already carries a
+  pass count (possibly in its trailing bytes) and what the vacuum does with it.
+- **Discover saved zones**: probe zone IDs one after another the same way the
+  **Search rooms** button probes rooms, so zones get their buttons without entering IDs
+  by hand. The vacuum also sends its zone definitions with their names when the app
+  connects, which could provide the names.
+- **Empty the dust bin now**: a button in the **Configuration** section that makes the
+  dock empty the bin right away, as the app can. The command still has to be captured.
 - **Room names from the app**: the vacuum reports a renamed room with its name, but only
   as a push; reading it needs a persistent connection.
 - **Inclusion in the default HACS repository list.**
