@@ -10,6 +10,11 @@ The vacuum confirms a room selection with a 0x15 report carrying the same data.
 Sending 0x15 without data queries the last room selection; the vacuum answers
 with the same 0x15 report. There is no local query for the full room list.
 
+Room naming (v2, 0x24) data:  room_count 01 | room_id | name_length | name (19 bytes)
+The name is UTF-8, zero padded to a fixed 19-byte field. The vacuum confirms with
+a 0x25 report carrying the same data, and also sends 0x25 when a room is renamed
+in the app. It accepts names for room IDs that do not exist.
+
 Saved zone cleaning (v2, 0x4C) data:  00 | zone_count | zone_id (4 bytes) | 00 x5
 The vacuum confirms with a 0x4D report carrying the same data. The meaning of the
 leading and trailing zero bytes is unknown; they are sent as captured from the app.
@@ -27,7 +32,9 @@ FRAME_HEADER = 0xAA
 FRAME_VERSION_2 = 0x01
 ROOM_CLEAN_COMMAND = 0x14
 ROOM_SELECTION_REPORT = 0x15
+ROOM_NAME_COMMAND = 0x24
 ZONE_CLEAN_COMMAND = 0x4C
+ROOM_NAME_FIELD_SIZE = 19
 
 _V1_HEADER_SIZE = 3  # AA | length (2 bytes)
 _V2_HEADER_SIZE = 6  # AA 01 | length (4 bytes)
@@ -69,6 +76,30 @@ def build_room_clean_command(room_ids: list[int], passes: int = 1) -> str:
     _validate_range("passes", passes, minimum=1, maximum=MAX_BYTE)
     data = bytes([passes, len(room_ids), *room_ids])
     return _encode(build_frame(ROOM_CLEAN_COMMAND, data))
+
+
+def build_room_name_command(room_id: int, name: str) -> str:
+    """Return the base64 DPS value that renames a room in the Proscenic app.
+
+    Names longer than the 19-byte field are shortened without splitting a
+    UTF-8 character.
+
+    Raises:
+        ValueError: If the room id is out of range or the name is blank.
+    """
+    _validate_range("room id", room_id, minimum=0, maximum=MAX_BYTE)
+    encoded = _fit_name(name)
+    name_field = encoded.ljust(ROOM_NAME_FIELD_SIZE, b"\0")
+    data = bytes([1, room_id, len(encoded)]) + name_field
+    return _encode(build_frame_v2(ROOM_NAME_COMMAND, data))
+
+
+def _fit_name(name: str) -> bytes:
+    encoded = name.strip().encode("utf-8")
+    if not encoded:
+        raise ValueError("room name must not be blank")
+    shortened = encoded[:ROOM_NAME_FIELD_SIZE]
+    return shortened.decode("utf-8", errors="ignore").encode("utf-8")
 
 
 def build_zone_clean_command(zone_id: int) -> str:
