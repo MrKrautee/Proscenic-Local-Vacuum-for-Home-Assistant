@@ -140,6 +140,9 @@ data:
   passes: 1
 ```
 
+`passes` is optional. Without it, room jobs use two passes when [matrix mode](#matrix-mode)
+is on and one pass otherwise.
+
 ### Zone cleaning
 
 Zones saved in the Proscenic app can be cleaned by ID (command `0x4C`, verified on a
@@ -212,11 +215,18 @@ data:
 
 Vacuums that report the matrix cleaning pattern (DP 146, so far only verified on the
 Q20 Plus) get a **Matrix mode** switch. It is the same setting as in the Proscenic app.
-To use it for one job only, turn it on before starting and off once the vacuum is back
-on the dock:
 
-The **Suction power** select can be set the same way, for example to `strong` for a
-single job.
+How it behaves on the Q20 Plus (measured, also when started from the app):
+
+- A room job with **one pass** is cleaned in one direction only; matrix mode has no
+  effect.
+- With **two passes**, the second pass runs across the first. That is why room jobs
+  default to two passes while matrix mode is on (an explicit `passes` still wins).
+- A saved zone is cleaned once, in one direction, even with matrix mode on.
+
+To use it for one job only, turn it on before starting and off once the vacuum is back
+on the dock. The **Suction power** select can be set the same way, for example to
+`strong` for a single job:
 
 ```yaml
 sequence:
