@@ -32,6 +32,8 @@ class FakeVacuum:
 
     The command returns the 0x15 echo. The status turns to select_room only
     when the vacuum was not on a room job already, as measured on the device.
+    A command sent while an unreachable job is still aborting (before its
+    goto_charge was received) is echoed but dropped without any notice.
     """
 
     def __init__(self, reachable_rooms: set[int]) -> None:
@@ -45,6 +47,9 @@ class FakeVacuum:
         if index == 3:
             self.status = "goto_charge"
             return None
+        echo = {"dps": {"15": room_selection_echo(str(value))}}
+        if self._aborting:
+            return echo
         self._pending = []
         if self.status != "select_room":
             self.status = "select_room"
@@ -52,7 +57,11 @@ class FakeVacuum:
         if _room_id(value) not in self.reachable_rooms:
             self._pending += NOT_REACHABLE_PUSHES
             self.status = "goto_charge"
-        return {"dps": {"15": room_selection_echo(str(value))}}
+        return echo
+
+    @property
+    def _aborting(self) -> bool:
+        return any(push["dps"].get("5") == "goto_charge" for push in self._pending)
 
     def receive(self) -> dict | None:
         return self._pending.pop(0) if self._pending else None
@@ -158,3 +167,16 @@ def test_probe_stops_at_the_highest_id():
     vacuum = FakeVacuum(reachable_rooms=set(range(1, 40)))
     _probe(vacuum, max_room_id=5)
     assert vacuum.probed_room_ids == [1, 2, 3, 4, 5]
+
+
+def test_probe_waits_for_the_abort_after_an_unreachable_id():
+    # Measured: ID 6 sent right after ID 5 was unreachable got dropped by the
+    # abort of ID 5 and was counted as reachable.
+    vacuum = FakeVacuum(reachable_rooms={4, 7})
+    results = _probe(vacuum, first_room_id=4, max_room_id=7)
+    assert results == {
+        4: ProbeResult.REACHABLE,
+        5: ProbeResult.UNREACHABLE,
+        6: ProbeResult.UNREACHABLE,
+        7: ProbeResult.REACHABLE,
+    }

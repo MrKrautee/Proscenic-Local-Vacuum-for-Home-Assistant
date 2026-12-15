@@ -18,6 +18,11 @@ again. So the echo counts as acceptance too, and the vacuum is sent back to the
 dock only once, after the last ID. The probe drives the vacuum out of the dock,
 so it is meant for a one-time setup, started by the user.
 
+After "room not reachable" the vacuum takes about 2.5 seconds to abort the job
+and reports ``goto_charge`` when done. A room command sent before that is
+echoed but then dropped by the abort without any notice, so the probe waits
+for ``goto_charge`` before trying the next ID.
+
 Room IDs usually start at 1 with few gaps (merging or splitting rooms leaves
 some), so the probe stops after a run of unreachable IDs instead of trying
 every possible ID.
@@ -39,6 +44,7 @@ DPS_COMMAND_TRANS = "15"
 DPS_NOTICE = "199"
 
 STATUS_SELECT_ROOM = "select_room"
+STATUS_GOTO_CHARGE = "goto_charge"
 ROOM_NOT_REACHABLE_NOTICE = 21015
 
 FIRST_ROOM_ID = 1
@@ -47,6 +53,7 @@ MAX_PROBE_ROOM_ID = 31
 STOP_AFTER_UNREACHABLE = 3
 PROBE_TIMEOUT = 7.0  # seconds; the not-reachable notice arrived after 1-6 s
 SETTLE_TIME = 1.0  # seconds between two IDs
+ABORT_TIMEOUT = 6.0  # seconds; goto_charge followed the notice after ~2.5 s
 
 _ROOM_CLEAN_COMMAND = 0x14
 _ROOM_SELECTION_REPORT = 0x15
@@ -86,6 +93,7 @@ class ProbeObserver:
         self.expected_echo = expected_echo
         self.started = False
         self.not_reachable = False
+        self.aborted = False
 
     def update(self, dps: dict[str, Any]) -> None:
         """Feed one DPS update, pushed or returned by the command."""
@@ -95,6 +103,8 @@ class ProbeObserver:
             self.started = True
         if dps.get(DPS_NOTICE) == ROOM_NOT_REACHABLE_NOTICE:
             self.not_reachable = True
+        if self.not_reachable and dps.get(DPS_STATUS) == STATUS_GOTO_CHARGE:
+            self.aborted = True
 
     @property
     def result(self) -> ProbeResult:
@@ -117,13 +127,14 @@ class ProbeDevice(Protocol):
 def probe_rooms(
     device: ProbeDevice,
     build_room_command: Callable[[list[int]], str],
+    first_room_id: int = FIRST_ROOM_ID,
     max_room_id: int = MAX_PROBE_ROOM_ID,
     stop_after_unreachable: int = STOP_AFTER_UNREACHABLE,
     timeout: float = PROBE_TIMEOUT,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[int, ProbeResult]:
-    """Try room IDs from 1 upwards and return what the vacuum did (blocking).
+    """Try room IDs upwards and return what the vacuum did (blocking).
 
     Stops after ``stop_after_unreachable`` IDs in a row that are not reachable,
     or at ``max_room_id``, then sends the vacuum back to the dock.
@@ -131,7 +142,7 @@ def probe_rooms(
     results: dict[int, ProbeResult] = {}
     misses_in_a_row = 0
     try:
-        for room_id in range(FIRST_ROOM_ID, max_room_id + 1):
+        for room_id in range(first_room_id, max_room_id + 1):
             result = _probe_room(device, build_room_command, room_id, timeout, clock)
             results[room_id] = result
             if result is ProbeResult.REACHABLE:
@@ -159,7 +170,17 @@ def _probe_room(
     deadline = clock() + timeout
     while clock() < deadline and not observer.not_reachable:
         _feed(observer, device.receive())
+    if observer.not_reachable:
+        _wait_for_abort(device, observer, clock)
     return observer.result
+
+
+def _wait_for_abort(
+    device: ProbeDevice, observer: ProbeObserver, clock: Callable[[], float]
+) -> None:
+    deadline = clock() + ABORT_TIMEOUT
+    while clock() < deadline and not observer.aborted:
+        _feed(observer, device.receive())
 
 
 def _feed(observer: ProbeObserver, message: Any) -> None:
