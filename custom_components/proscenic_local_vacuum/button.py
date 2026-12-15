@@ -1,9 +1,11 @@
 """Buttons that clean a room or saved zone, and one that searches for rooms."""
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from homeassistant.components.button import ButtonEntity
 from homeassistant.const import EntityCategory, Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -14,6 +16,14 @@ from .map_targets import MapTarget
 
 def _room_unique_id(coordinator: ProscenicLocalCoordinator, room_id: int) -> str:
     return f"{coordinator.device_id}_clean_room_{room_id}"
+
+
+def _room_id_from_unique_id(
+    coordinator: ProscenicLocalCoordinator, unique_id: str
+) -> int | None:
+    prefix = _room_unique_id(coordinator, 0).removesuffix("0")
+    suffix = unique_id.removeprefix(prefix)
+    return int(suffix) if suffix != unique_id and suffix.isdigit() else None
 
 
 def _zone_unique_id(coordinator: ProscenicLocalCoordinator, zone_id: int) -> str:
@@ -45,6 +55,37 @@ async def async_setup_entry(
 
     entry.async_on_unload(
         coordinator.async_add_room_listener(add_discovered_room_buttons)
+    )
+    entry.async_on_unload(_listen_for_room_renames(hass, entry))
+
+
+@callback
+def _listen_for_room_renames(
+    hass: HomeAssistant, entry: ProscenicConfigEntry
+) -> Callable[[], None]:
+    """Rename a room in the Proscenic app when its button is renamed."""
+    coordinator = entry.runtime_data
+    registry = er.async_get(hass)
+
+    @callback
+    def handle_registry_update(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        if event.data["action"] != "update" or "name" not in event.data["changes"]:
+            return
+        entity_entry = registry.async_get(event.data["entity_id"])
+        if entity_entry is None or entity_entry.config_entry_id != entry.entry_id:
+            return
+        room_id = _room_id_from_unique_id(coordinator, entity_entry.unique_id)
+        # A cleared name falls back to the room list name; nothing to send.
+        if room_id is None or not entity_entry.name:
+            return
+        entry.async_create_background_task(
+            hass,
+            coordinator.async_rename_room(room_id, entity_entry.name),
+            name=f"rename room {room_id}",
+        )
+
+    return hass.bus.async_listen(
+        er.EVENT_ENTITY_REGISTRY_UPDATED, handle_registry_update
     )
 
 

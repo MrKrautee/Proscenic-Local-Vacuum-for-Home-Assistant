@@ -48,11 +48,13 @@ from .device import async_scan_lan, create_device, fetch_status
 from .map_targets import (
     MapTarget,
     add_discovered_rooms,
+    rename_target,
     targets_from_options,
     targets_to_options,
 )
 from .protocol import (
     build_room_clean_command,
+    build_room_name_command,
     build_room_selection_query,
     build_zone_clean_command,
     parse_room_selection,
@@ -321,6 +323,29 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         finally:
             device.close()
 
+    async def async_rename_room(self, room_id: int, name: str) -> None:
+        """Rename a room in the Proscenic app and in the room list.
+
+        Raises:
+            HomeAssistantError: If the vacuum could not be reached.
+        """
+        try:
+            command = build_room_name_command(room_id, name)
+        except ValueError as err:
+            raise HomeAssistantError(f"Invalid room name: {err}") from err
+        await self._async_send_command(
+            self._send_single_value, DPS_COMMAND_TRANS, command
+        )
+        _LOGGER.info("Renamed room %s to %s on the vacuum", room_id, name)
+        self._async_save_rooms(rename_target(self.rooms, room_id, name))
+
+    @callback
+    def _async_save_rooms(self, rooms: list[MapTarget]) -> None:
+        self.rooms = rooms
+        # No update listener is registered, so this does not reload the entry.
+        options = {**self.config_entry.options, CONF_ROOMS: targets_to_options(rooms)}
+        self.hass.config_entries.async_update_entry(self.config_entry, options=options)
+
     @callback
     def _async_add_rooms(self, room_ids: tuple[int, ...]) -> None:
         rooms = add_discovered_rooms(self.rooms, room_ids)
@@ -330,10 +355,7 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "Discovered rooms: %s",
             ", ".join(room.name for room in rooms[len(self.rooms) :]),
         )
-        self.rooms = rooms
-        # No update listener is registered, so this does not reload the entry.
-        options = {**self.config_entry.options, CONF_ROOMS: targets_to_options(rooms)}
-        self.hass.config_entries.async_update_entry(self.config_entry, options=options)
+        self._async_save_rooms(rooms)
         for listener in list(self._room_listeners):
             listener()
 

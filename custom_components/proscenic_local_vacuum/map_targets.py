@@ -66,6 +66,16 @@ def add_discovered_rooms(
     ]
 
 
+def rename_target(
+    targets: list[MapTarget], target_id: int, name: str
+) -> list[MapTarget]:
+    """Return the targets with one entry renamed; unknown IDs change nothing."""
+    return [
+        MapTarget(target.target_id, name) if target.target_id == target_id else target
+        for target in targets
+    ]
+
+
 def format_targets(targets: list[MapTarget]) -> str:
     """Render targets back into the options text format."""
     return "\n".join(f"{target.target_id} = {target.name}" for target in targets)

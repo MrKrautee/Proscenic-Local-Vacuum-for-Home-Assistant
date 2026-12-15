@@ -7,6 +7,7 @@ from map_targets import (
     add_discovered_rooms,
     format_targets,
     parse_targets,
+    rename_target,
     targets_from_options,
     targets_to_options,
 )
@@ -83,3 +84,13 @@ def test_add_discovered_rooms_keeps_existing_names_and_order():
 def test_add_discovered_rooms_returns_equal_list_when_nothing_is_new():
     rooms = [MapTarget(2, "Bathroom")]
     assert add_discovered_rooms(rooms, (2,)) == rooms
+
+
+def test_rename_target_changes_only_the_matching_entry():
+    rooms = [MapTarget(1, "Room 1"), MapTarget(2, "Room 2")]
+    assert rename_target(rooms, 2, "Bad") == [MapTarget(1, "Room 1"), MapTarget(2, "Bad")]
+
+
+def test_rename_target_ignores_unknown_ids():
+    rooms = [MapTarget(1, "Room 1")]
+    assert rename_target(rooms, 9, "Bad") == rooms
