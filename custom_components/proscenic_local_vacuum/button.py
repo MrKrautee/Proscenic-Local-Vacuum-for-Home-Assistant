@@ -1,14 +1,18 @@
 """Buttons that clean a room or saved zone, and one that searches for rooms."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from typing import Any
 
+from homeassistant.components import persistent_notification
 from homeassistant.components.button import ButtonEntity
 from homeassistant.const import EntityCategory, Platform
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .const import DOMAIN
 from .coordinator import ProscenicConfigEntry, ProscenicLocalCoordinator
 from .entity import ProscenicLocalEntity
 from .map_targets import MapTarget
@@ -18,16 +22,15 @@ def _room_unique_id(coordinator: ProscenicLocalCoordinator, room_id: int) -> str
     return f"{coordinator.device_id}_clean_room_{room_id}"
 
 
-def _room_id_from_unique_id(
-    coordinator: ProscenicLocalCoordinator, unique_id: str
-) -> int | None:
-    prefix = _room_unique_id(coordinator, 0).removesuffix("0")
-    suffix = unique_id.removeprefix(prefix)
-    return int(suffix) if suffix != unique_id and suffix.isdigit() else None
-
-
 def _zone_unique_id(coordinator: ProscenicLocalCoordinator, zone_id: int) -> str:
     return f"{coordinator.device_id}_clean_zone_{zone_id}"
+
+
+def _target_id_from_unique_id(unique_id: str, zero_unique_id: str) -> int | None:
+    """Return the room or zone ID of a unique ID built like zero_unique_id."""
+    prefix = zero_unique_id.removesuffix("0")
+    suffix = unique_id.removeprefix(prefix)
+    return int(suffix) if suffix != unique_id and suffix.isdigit() else None
 
 
 async def async_setup_entry(
@@ -56,16 +59,66 @@ async def async_setup_entry(
     entry.async_on_unload(
         coordinator.async_add_room_listener(add_discovered_room_buttons)
     )
-    entry.async_on_unload(_listen_for_room_renames(hass, entry))
+    entry.async_on_unload(
+        coordinator.async_add_zone_listener(
+            _sync_zone_buttons(hass, entry, async_add_entities, buttons)
+        )
+    )
+    entry.async_on_unload(_listen_for_renames(hass, entry))
+
+
+def _sync_zone_buttons(
+    hass: HomeAssistant,
+    entry: ProscenicConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+    initial_buttons: list[ButtonEntity],
+) -> Callable[[], None]:
+    """Return a listener that matches the zone buttons to the vacuum's zones.
+
+    The vacuum's zone list wins: buttons of deleted zones are removed, and a
+    zone renamed in the app drops a differing name given in Home Assistant.
+    """
+    coordinator = entry.runtime_data
+    registry = er.async_get(hass)
+    zone_buttons = {
+        button.zone_id: button
+        for button in initial_buttons
+        if isinstance(button, ProscenicZoneButton)
+    }
+
+    @callback
+    def sync() -> None:
+        zones = {zone.target_id: zone for zone in coordinator.zones}
+        for zone_id in zone_buttons.keys() - zones.keys():
+            button = zone_buttons.pop(zone_id)
+            if button.entity_id and registry.async_get(button.entity_id):
+                registry.async_remove(button.entity_id)
+        new_buttons = [
+            ProscenicZoneButton(coordinator, zone)
+            for zone_id, zone in zones.items()
+            if zone_id not in zone_buttons
+        ]
+        for button in zone_buttons.values():
+            name = zones[button.zone_id].name
+            button.async_set_zone_name(name)
+            entity_entry = registry.async_get(button.entity_id) if button.entity_id else None
+            if entity_entry and entity_entry.name and entity_entry.name != name:
+                registry.async_update_entity(button.entity_id, name=None)
+        zone_buttons.update((button.zone_id, button) for button in new_buttons)
+        async_add_entities(new_buttons)
+
+    return sync
 
 
 @callback
-def _listen_for_room_renames(
+def _listen_for_renames(
     hass: HomeAssistant, entry: ProscenicConfigEntry
 ) -> Callable[[], None]:
-    """Rename a room in the Proscenic app when its button is renamed."""
+    """Rename a room or zone in the Proscenic app when its button is renamed."""
     coordinator = entry.runtime_data
     registry = er.async_get(hass)
+    room_zero_id = _room_unique_id(coordinator, 0)
+    zone_zero_id = _zone_unique_id(coordinator, 0)
 
     @callback
     def handle_registry_update(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
@@ -74,19 +127,40 @@ def _listen_for_room_renames(
         entity_entry = registry.async_get(event.data["entity_id"])
         if entity_entry is None or entity_entry.config_entry_id != entry.entry_id:
             return
-        room_id = _room_id_from_unique_id(coordinator, entity_entry.unique_id)
-        # A cleared name falls back to the room list name; nothing to send.
-        if room_id is None or not entity_entry.name:
+        # A cleared name falls back to the list name; nothing to send.
+        if not (name := entity_entry.name):
+            return
+        unique_id = entity_entry.unique_id
+        if (room_id := _target_id_from_unique_id(unique_id, room_zero_id)) is not None:
+            rename, label = coordinator.async_rename_room(room_id, name), "room"
+        elif (zone_id := _target_id_from_unique_id(unique_id, zone_zero_id)) is not None:
+            rename, label = coordinator.async_rename_zone(zone_id, name), "zone"
+        else:
             return
         entry.async_create_background_task(
-            hass,
-            coordinator.async_rename_room(room_id, entity_entry.name),
-            name=f"rename room {room_id}",
+            hass, _async_rename(hass, coordinator, rename), name=f"rename {label}"
         )
 
     return hass.bus.async_listen(
         er.EVENT_ENTITY_REGISTRY_UPDATED, handle_registry_update
     )
+
+
+async def _async_rename(
+    hass: HomeAssistant,
+    coordinator: ProscenicLocalCoordinator,
+    rename: Coroutine[Any, Any, None],
+) -> None:
+    """Run a rename and tell the user if it failed; the name is set in HA only."""
+    try:
+        await rename
+    except HomeAssistantError as err:
+        persistent_notification.async_create(
+            hass,
+            f"The new name was not sent to the vacuum: {err}",
+            title="Proscenic rename",
+            notification_id=f"{DOMAIN}_{coordinator.device_id}_rename",
+        )
 
 
 @callback
@@ -146,10 +220,19 @@ class ProscenicZoneButton(ProscenicLocalEntity, ButtonEntity):
     def __init__(self, coordinator: ProscenicLocalCoordinator, zone: MapTarget) -> None:
         """Initialize the button."""
         super().__init__(coordinator)
-        self._zone_id = zone.target_id
+        self.zone_id = zone.target_id
         self._attr_name = zone.name
         self._attr_unique_id = _zone_unique_id(coordinator, zone.target_id)
 
+    @callback
+    def async_set_zone_name(self, name: str) -> None:
+        """Show the zone's name from the vacuum."""
+        if name == self._attr_name:
+            return
+        self._attr_name = name
+        if self.hass is not None:
+            self.async_write_ha_state()
+
     async def async_press(self) -> None:
         """Start cleaning the zone."""
-        await self.coordinator.async_clean_zone(self._zone_id)
+        await self.coordinator.async_clean_zone(self.zone_id)

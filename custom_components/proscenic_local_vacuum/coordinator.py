@@ -5,6 +5,7 @@ import asyncio
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
+import threading
 from typing import Any
 
 import tinytuya
@@ -56,12 +57,17 @@ from .map_targets import (
     targets_to_options,
 )
 from .protocol import (
+    ZoneList,
     build_room_clean_command,
     build_room_name_command,
     build_room_selection_query,
     build_zone_clean_command,
+    build_zone_list_command,
     parse_room_selection,
+    parse_zone_list,
+    rename_zone,
 )
+from .push_listener import PushListener
 from .room_probe import ProbeResult, probe_rooms
 from .zone_chain import FollowUpAction, FollowUpZoneTracker
 
@@ -107,6 +113,17 @@ def _ids_with(results: dict[int, ProbeResult], wanted: ProbeResult) -> tuple[int
 
 def _format_ids(room_ids: tuple[int, ...]) -> str:
     return ", ".join(str(room_id) for room_id in room_ids) or "none"
+
+
+def _add_listener(
+    listeners: list[Callable[[], None]], listener: Callable[[], None]
+) -> Callable[[], None]:
+    listeners.append(listener)
+
+    def remove_listener() -> None:
+        listeners.remove(listener)
+
+    return remove_listener
 
 
 def get_poll_interval(entry: ConfigEntry) -> timedelta:
@@ -159,6 +176,9 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.rooms: list[MapTarget] = get_rooms(entry)
         self.zones: list[MapTarget] = get_zones(entry)
         self._room_listeners: list[Callable[[], None]] = []
+        self._zone_listeners: list[Callable[[], None]] = []
+        # The vacuum's zone list as last pushed; None while it may be outdated.
+        self._zone_list: ZoneList | None = None
         self._last_status: str | None = None
         self.probing_rooms = False
         # Pass count for room buttons from the passes select; None = automatic.
@@ -279,12 +299,69 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self, listener: Callable[[], None]
     ) -> Callable[[], None]:
         """Call listener whenever rooms were discovered; return an unsubscribe."""
-        self._room_listeners.append(listener)
+        return _add_listener(self._room_listeners, listener)
 
-        def remove_listener() -> None:
-            self._room_listeners.remove(listener)
+    @callback
+    def async_add_zone_listener(
+        self, listener: Callable[[], None]
+    ) -> Callable[[], None]:
+        """Call listener whenever the zones changed; return an unsubscribe."""
+        return _add_listener(self._zone_listeners, listener)
 
-        return remove_listener
+    @callback
+    def async_start_push_listener(self) -> None:
+        """Listen for pushed messages on a persistent connection until unload.
+
+        Pushed values update the state right away. The saved zone list is only
+        available this way: the vacuum pushes it when the app opens the map and
+        after every zone change.
+        """
+        loop = self.hass.loop
+        listener = PushListener(
+            self._create_device,
+            on_dps=lambda dps: loop.call_soon_threadsafe(self._async_handle_push, dps),
+            on_connected=lambda connected: loop.call_soon_threadsafe(
+                self._async_handle_push_connection, connected
+            ),
+        )
+        thread = threading.Thread(
+            target=listener.run, name=f"{DOMAIN} push listener", daemon=True
+        )
+        thread.start()
+        self.config_entry.async_on_unload(listener.stop)
+
+    @callback
+    def _async_handle_push(self, dps: dict[str, Any]) -> None:
+        _LOGGER.debug("Pushed values: %s", dps)
+        self.async_set_updated_data(self._merge_dps(dps))
+        if (zone_list := parse_zone_list(dps.get(DPS_COMMAND_TRANS))) is not None:
+            self._async_apply_zone_list(zone_list)
+
+    @callback
+    def _async_handle_push_connection(self, connected: bool) -> None:
+        _LOGGER.debug("Push connection %s", "open" if connected else "lost")
+        if not connected:
+            # Zone changes pushed while disconnected were missed.
+            self._zone_list = None
+
+    @callback
+    def _async_apply_zone_list(self, zone_list: ZoneList) -> None:
+        self._zone_list = zone_list
+        zones = [MapTarget(zone.zone_id, zone.name) for zone in zone_list.zones]
+        if zones == self.zones:
+            return
+        _LOGGER.info(
+            "Zones from the vacuum: %s",
+            ", ".join(f"{zone.target_id} = {zone.name}" for zone in zones) or "none",
+        )
+        self.zones = zones
+        # No update listener is registered, so this does not reload the entry.
+        self.hass.config_entries.async_update_entry(
+            self.config_entry,
+            options={**self.config_entry.options, CONF_ZONES: targets_to_options(zones)},
+        )
+        for listener in list(self._zone_listeners):
+            listener()
 
     @callback
     def _async_check_status_changed(self) -> None:
@@ -398,6 +475,33 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         _LOGGER.info("Renamed room %s to %s on the vacuum", room_id, name)
         self._async_save_rooms(rename_target(self.rooms, room_id, name))
+
+    async def async_rename_zone(self, zone_id: int, name: str) -> None:
+        """Rename a saved zone in the Proscenic app and in the zone list.
+
+        The vacuum only accepts the whole zone list, so this needs the list it
+        pushed since the push connection was last (re)opened; an older list
+        could undo zone changes made in the app.
+
+        Raises:
+            HomeAssistantError: If the zone list is unknown, the zone or name
+                is invalid, or the vacuum could not be reached.
+        """
+        if self._zone_list is None:
+            raise HomeAssistantError(
+                "The vacuum has not sent its zone list yet. Open the map in the "
+                "Proscenic app once, then rename the zone again."
+            )
+        try:
+            renamed = rename_zone(self._zone_list, zone_id, name)
+            command = build_zone_list_command(renamed)
+        except ValueError as err:
+            raise HomeAssistantError(f"Cannot rename zone {zone_id}: {err}") from err
+        await self._async_send_command(
+            self._send_single_value, DPS_COMMAND_TRANS, command
+        )
+        _LOGGER.info("Renamed zone %s to %s on the vacuum", zone_id, name)
+        self._async_apply_zone_list(renamed)
 
     @callback
     def _async_save_rooms(self, rooms: list[MapTarget]) -> None:
