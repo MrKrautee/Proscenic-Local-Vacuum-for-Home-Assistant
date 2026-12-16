@@ -14,9 +14,10 @@ A Home Assistant custom integration for **local control** of Proscenic robot vac
 - 🔲 **Zone cleaning** - clean a zone saved in the Proscenic app ([details](#zone-cleaning))
 - 🔗 **Rooms followed by a zone** - the vacuum turns around on its way back to the dock instead of docking first ([details](#rooms-followed-by-a-zone))
 - 🔘 One button per room and zone on the device page; rooms are discovered from the vacuum or found with a Search rooms button ([details](#room-and-zone-buttons))
+- 🗺️ **Saved zones are taken over from the app** with their names, including new, deleted and renamed zones ([details](#saved-zones-from-the-app))
 - 💨 Fan speed control (Gentle/Normal/Strong), also as a select on the device page
 - 🔁 Cleaning passes (auto/1/2) for the room buttons ([details](#room-cleaning))
-- ✏️ Renaming a room button renames the room in the Proscenic app too ([details](#room-and-zone-buttons))
+- ✏️ Renaming a room or zone button renames it in the Proscenic app too ([details](#room-and-zone-buttons))
 - #️⃣ Matrix mode switch on models that support it ([details](#matrix-mode))
 - 🗑️ Auto-empty setting of the dock (Off/Lite/Daily/Deep), e.g. off at night ([details](#auto-empty-dock))
 - 📊 Cleaning statistics (time, area)
@@ -243,12 +244,25 @@ the vacuum, so it shows up in the Proscenic app too, and stored in the room list
 **Configure**. Names are cut to 19 bytes (fewer characters with umlauts). Renaming under
 **Configure** only changes the name in Home Assistant.
 
-The vacuum has no local command that returns its full room list. To find all rooms at
-once, press **Search rooms** (a configuration button on the device page) while the vacuum
-is docked. It starts a room job for each ID from 1 to 10: an unknown ID makes the vacuum
-report "room not reachable" and return by itself, an existing room is sent back to the
-dock right away. Expect the vacuum to leave the dock briefly for every ID and the app to
-show "room not reachable" messages; the search takes a few minutes.
+#### Saved zones from the app
+
+The integration keeps a second connection to the vacuum open and listens for the messages
+it sends on its own. Among them is the list of saved zones with their names (report
+`0x3B`), which the vacuum sends **when the Proscenic app opens the map** and after every
+zone change. It does not answer a request for the list. So to take over your zones, open
+the map in the app once; from then on new, deleted and renamed zones are applied right
+away: zone buttons are added, removed or renamed, and the zone list under **Configure** is
+updated. The vacuum's list wins over names entered under **Configure**.
+
+To rename a zone, rename its button like a room button. The vacuum only accepts its whole
+zone list (command `0x3A`), so the integration writes back the list it received with the
+one name changed. To never undo changes made in the app with an outdated list, it only
+does this with a list received since the second connection was last (re)opened. Otherwise
+a notification asks you to open the map in the app first, and the new name stays in Home
+Assistant only until the next list arrives. Renaming was verified on a Q20 Plus.
+
+The second connection also delivers status changes as they happen, so the state no longer
+waits for the next poll.
 
 #### Generic vacuum action
 
@@ -502,7 +516,7 @@ Tuya devices on Wi-Fi can drop off the network intermittently. Try:
 
 - **Protocol**: Tuya Local Protocol (v3.3 by default, 3.1–3.5 selectable)
 - **Communication**: TCP port 6668 for control; UDP broadcasts for LAN rediscovery
-- **Polling**: Configurable (default 30 seconds)
+- **Polling**: Configurable (default 30 seconds), plus a persistent connection for pushed messages
 - **Dependencies**: tinytuya >= 1.12.0
 
 ## Roadmap
@@ -513,14 +527,10 @@ Ideas for later versions, not implemented yet:
   too, globally like for rooms, so zone buttons and the zone after a room job follow it
   without a separate setting. To test first: whether the zone command already carries a
   pass count (possibly in its trailing bytes) and what the vacuum does with it.
-- **Discover saved zones**: probe zone IDs one after another the same way the
-  **Search rooms** button probes rooms, so zones get their buttons without entering IDs
-  by hand. The vacuum also sends its zone definitions with their names when the app
-  connects, which could provide the names.
 - **Empty the dust bin now**: a button in the **Configuration** section that makes the
   dock empty the bin right away, as the app can. The command still has to be captured.
-- **Room names from the app**: the vacuum reports a renamed room with its name, but only
-  as a push; reading it needs a persistent connection.
+- **Room names from the app**: the vacuum pushes a `0x25` report with the name when a
+  room is renamed in the app; the persistent connection could now pick it up.
 - **Inclusion in the default HACS repository list.**
 
 ## Contributing
