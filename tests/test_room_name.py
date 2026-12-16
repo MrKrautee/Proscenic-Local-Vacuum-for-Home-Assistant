@@ -3,7 +3,13 @@ import base64
 
 import pytest
 
-from protocol import ROOM_NAME_FIELD_SIZE, build_room_name_command
+from protocol import (
+    ROOM_NAME_FIELD_SIZE,
+    RoomName,
+    build_frame_v2,
+    build_room_name_command,
+    parse_room_name,
+)
 
 # Frame the vacuum confirmed when room 2 was named "Bad vorne (2)" (0x25 report);
 # the command differs only in the command byte and the checksum.
@@ -65,3 +71,33 @@ def test_blank_name_is_rejected(name):
 def test_room_id_out_of_range_is_rejected(room_id):
     with pytest.raises(ValueError):
         build_room_name_command(room_id, "Kitchen")
+
+
+def test_parse_room_name_reads_the_captured_report():
+    assert parse_room_name(CAPTURED_NAME_REPORT) == RoomName(2, "Bad vorne (2)")
+
+
+def test_parse_room_name_decodes_umlauts():
+    # Pushed by a Q20 Plus when room 3 was renamed to "Küche" in the app.
+    report = base64.b64encode(
+        bytes.fromhex(
+            "aa 01 00 00 00 17 25 01 03 06 4b c3 bc 63 68 65"
+            " 00 00 00 00 00 00 00 00 00 00 00 00 00 29"
+        )
+    ).decode()
+
+    assert parse_room_name(report) == RoomName(3, "Küche")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        build_room_name_command(2, "Bad"),  # the command, not the report
+        base64.b64encode(build_frame_v2(0x25, bytes([1, 2, 0]) + bytes(19))).decode(),
+        base64.b64encode(build_frame_v2(0x25, bytes([1, 2, 20]) + bytes(19))).decode(),
+        base64.b64encode(build_frame_v2(0x25, bytes([2, 2, 3]) + bytes(19))).decode(),
+    ],
+)
+def test_parse_room_name_rejects_other_values(value):
+    assert parse_room_name(value) is None

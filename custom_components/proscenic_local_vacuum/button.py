@@ -46,18 +46,10 @@ async def async_setup_entry(
     _remove_stale_buttons(hass, entry, {button.unique_id for button in buttons})
     async_add_entities(buttons)
 
-    known_room_ids = {room.target_id for room in coordinator.rooms}
-
-    @callback
-    def add_discovered_room_buttons() -> None:
-        new_rooms = [
-            room for room in coordinator.rooms if room.target_id not in known_room_ids
-        ]
-        known_room_ids.update(room.target_id for room in new_rooms)
-        async_add_entities(ProscenicRoomButton(coordinator, room) for room in new_rooms)
-
     entry.async_on_unload(
-        coordinator.async_add_room_listener(add_discovered_room_buttons)
+        coordinator.async_add_room_listener(
+            _sync_room_buttons(hass, entry, async_add_entities, buttons)
+        )
     )
     entry.async_on_unload(
         coordinator.async_add_zone_listener(
@@ -65,6 +57,40 @@ async def async_setup_entry(
         )
     )
     entry.async_on_unload(_listen_for_renames(hass, entry))
+
+
+def _sync_room_buttons(
+    hass: HomeAssistant,
+    entry: ProscenicConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+    initial_buttons: list[ButtonEntity],
+) -> Callable[[], None]:
+    """Return a listener that adds buttons for new rooms and applies new names.
+
+    Rooms are never removed this way; a room renamed in the app drops a
+    differing name given in Home Assistant.
+    """
+    coordinator = entry.runtime_data
+    registry = er.async_get(hass)
+    room_buttons = {
+        button.target_id: button
+        for button in initial_buttons
+        if isinstance(button, ProscenicRoomButton)
+    }
+
+    @callback
+    def sync() -> None:
+        rooms = {room.target_id: room for room in coordinator.rooms}
+        _apply_names(registry, room_buttons, rooms)
+        new_buttons = [
+            ProscenicRoomButton(coordinator, room)
+            for room_id, room in rooms.items()
+            if room_id not in room_buttons
+        ]
+        room_buttons.update((button.target_id, button) for button in new_buttons)
+        async_add_entities(new_buttons)
+
+    return sync
 
 
 def _sync_zone_buttons(
@@ -81,7 +107,7 @@ def _sync_zone_buttons(
     coordinator = entry.runtime_data
     registry = er.async_get(hass)
     zone_buttons = {
-        button.zone_id: button
+        button.target_id: button
         for button in initial_buttons
         if isinstance(button, ProscenicZoneButton)
     }
@@ -98,16 +124,26 @@ def _sync_zone_buttons(
             for zone_id, zone in zones.items()
             if zone_id not in zone_buttons
         ]
-        for button in zone_buttons.values():
-            name = zones[button.zone_id].name
-            button.async_set_zone_name(name)
-            entity_entry = registry.async_get(button.entity_id) if button.entity_id else None
-            if entity_entry and entity_entry.name and entity_entry.name != name:
-                registry.async_update_entity(button.entity_id, name=None)
-        zone_buttons.update((button.zone_id, button) for button in new_buttons)
+        _apply_names(registry, zone_buttons, zones)
+        zone_buttons.update((button.target_id, button) for button in new_buttons)
         async_add_entities(new_buttons)
 
     return sync
+
+
+@callback
+def _apply_names(
+    registry: er.EntityRegistry,
+    buttons: dict[int, ProscenicTargetButton],
+    targets: dict[int, MapTarget],
+) -> None:
+    """Show the vacuum's names; drop names given in HA that differ from them."""
+    for target_id, button in buttons.items():
+        name = targets[target_id].name
+        button.async_set_target_name(name)
+        entity_entry = registry.async_get(button.entity_id) if button.entity_id else None
+        if entity_entry and entity_entry.name and entity_entry.name != name:
+            registry.async_update_entity(button.entity_id, name=None)
 
 
 @callback
@@ -193,46 +229,56 @@ class ProscenicSearchRoomsButton(ProscenicLocalEntity, ButtonEntity):
         await self.coordinator.async_probe_rooms()
 
 
-class ProscenicRoomButton(ProscenicLocalEntity, ButtonEntity):
-    """Starts cleaning a single room."""
+class ProscenicTargetButton(ProscenicLocalEntity, ButtonEntity):
+    """A button for a room or zone, named after it."""
 
-    _attr_icon = "mdi:floor-plan"
-
-    def __init__(self, coordinator: ProscenicLocalCoordinator, room: MapTarget) -> None:
+    def __init__(
+        self,
+        coordinator: ProscenicLocalCoordinator,
+        target: MapTarget,
+        unique_id: str,
+    ) -> None:
         """Initialize the button."""
         super().__init__(coordinator)
-        self._room_id = room.target_id
-        self._attr_name = room.name
-        self._attr_unique_id = _room_unique_id(coordinator, room.target_id)
-
-    async def async_press(self) -> None:
-        """Start cleaning the room."""
-        await self.coordinator.async_clean_rooms(
-            [self._room_id], passes=self.coordinator.button_passes
-        )
-
-
-class ProscenicZoneButton(ProscenicLocalEntity, ButtonEntity):
-    """Starts cleaning a zone saved in the Proscenic app."""
-
-    _attr_icon = "mdi:selection-drag"
-
-    def __init__(self, coordinator: ProscenicLocalCoordinator, zone: MapTarget) -> None:
-        """Initialize the button."""
-        super().__init__(coordinator)
-        self.zone_id = zone.target_id
-        self._attr_name = zone.name
-        self._attr_unique_id = _zone_unique_id(coordinator, zone.target_id)
+        self.target_id = target.target_id
+        self._attr_name = target.name
+        self._attr_unique_id = unique_id
 
     @callback
-    def async_set_zone_name(self, name: str) -> None:
-        """Show the zone's name from the vacuum."""
+    def async_set_target_name(self, name: str) -> None:
+        """Show the room's or zone's current name."""
         if name == self._attr_name:
             return
         self._attr_name = name
         if self.hass is not None:
             self.async_write_ha_state()
 
+
+class ProscenicRoomButton(ProscenicTargetButton):
+    """Starts cleaning a single room."""
+
+    _attr_icon = "mdi:floor-plan"
+
+    def __init__(self, coordinator: ProscenicLocalCoordinator, room: MapTarget) -> None:
+        """Initialize the button."""
+        super().__init__(coordinator, room, _room_unique_id(coordinator, room.target_id))
+
+    async def async_press(self) -> None:
+        """Start cleaning the room."""
+        await self.coordinator.async_clean_rooms(
+            [self.target_id], passes=self.coordinator.button_passes
+        )
+
+
+class ProscenicZoneButton(ProscenicTargetButton):
+    """Starts cleaning a zone saved in the Proscenic app."""
+
+    _attr_icon = "mdi:selection-drag"
+
+    def __init__(self, coordinator: ProscenicLocalCoordinator, zone: MapTarget) -> None:
+        """Initialize the button."""
+        super().__init__(coordinator, zone, _zone_unique_id(coordinator, zone.target_id))
+
     async def async_press(self) -> None:
         """Start cleaning the zone."""
-        await self.coordinator.async_clean_zone(self.zone_id)
+        await self.coordinator.async_clean_zone(self.target_id)

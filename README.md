@@ -17,7 +17,7 @@ A Home Assistant custom integration for **local control** of Proscenic robot vac
 - 🗺️ **Saved zones are taken over from the app** with their names, including new, deleted and renamed zones ([details](#saved-zones-from-the-app))
 - 💨 Fan speed control (Gentle/Normal/Strong), also as a select on the device page
 - 🔁 Cleaning passes (auto/1/2) for the room buttons ([details](#room-cleaning))
-- ✏️ Renaming a room or zone button renames it in the Proscenic app too ([details](#room-and-zone-buttons))
+- ✏️ Renaming a room or zone button renames it in the Proscenic app too, and names changed in the app are taken over ([details](#room-and-zone-buttons))
 - #️⃣ Matrix mode switch on models that support it ([details](#matrix-mode))
 - 🗑️ Auto-empty setting of the dock (Off/Lite/Daily/Deep), e.g. off at night ([details](#auto-empty-dock))
 - 📊 Cleaning statistics (time, area)
@@ -216,7 +216,11 @@ deleted.
 Rooms are also **discovered automatically**: the integration asks the vacuum for its last
 room selection at startup and on every status change, so any room job, from Home Assistant
 or the Proscenic app, adds its rooms. Unknown rooms are added to the list as `Room <id>`
-and get a button right away. Room names set in the app are not read.
+and get a button right away. Room names set in the app before are not read, but a room
+**renamed in the app** while Home Assistant runs is renamed in Home Assistant too: the
+vacuum pushes the new name (report `0x25`) on the persistent connection described under
+[Saved zones from the app](#saved-zones-from-the-app). A differing name given to the
+button in Home Assistant is dropped then.
 
 To rename a room, rename its button (button → settings → name). The new name is sent to
 the vacuum, so it shows up in the Proscenic app too, and stored in the room list under
@@ -529,8 +533,6 @@ Ideas for later versions, not implemented yet:
   pass count (possibly in its trailing bytes) and what the vacuum does with it.
 - **Empty the dust bin now**: a button in the **Configuration** section that makes the
   dock empty the bin right away, as the app can. The command still has to be captured.
-- **Room names from the app**: the vacuum pushes a `0x25` report with the name when a
-  room is renamed in the app; the persistent connection could now pick it up.
 - **Inclusion in the default HACS repository list.**
 
 ## Contributing

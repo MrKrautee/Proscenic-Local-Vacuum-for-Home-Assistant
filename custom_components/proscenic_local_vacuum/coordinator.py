@@ -57,12 +57,14 @@ from .map_targets import (
     targets_to_options,
 )
 from .protocol import (
+    RoomName,
     ZoneList,
     build_room_clean_command,
     build_room_name_command,
     build_room_selection_query,
     build_zone_clean_command,
     build_zone_list_command,
+    parse_room_name,
     parse_room_selection,
     parse_zone_list,
     rename_zone,
@@ -298,7 +300,7 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def async_add_room_listener(
         self, listener: Callable[[], None]
     ) -> Callable[[], None]:
-        """Call listener whenever rooms were discovered; return an unsubscribe."""
+        """Call listener whenever rooms were added or renamed; return an unsubscribe."""
         return _add_listener(self._room_listeners, listener)
 
     @callback
@@ -312,9 +314,10 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def async_start_push_listener(self) -> None:
         """Listen for pushed messages on a persistent connection until unload.
 
-        Pushed values update the state right away. The saved zone list is only
-        available this way: the vacuum pushes it when the app opens the map and
-        after every zone change.
+        Pushed values update the state right away. The saved zone list and
+        room names set in the app are only available this way: the vacuum
+        pushes the zone list when the app opens the map and after every zone
+        change, and a room's name when it is renamed.
         """
         loop = self.hass.loop
         listener = PushListener(
@@ -334,8 +337,27 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _async_handle_push(self, dps: dict[str, Any]) -> None:
         _LOGGER.debug("Pushed values: %s", dps)
         self.async_set_updated_data(self._merge_dps(dps))
-        if (zone_list := parse_zone_list(dps.get(DPS_COMMAND_TRANS))) is not None:
+        report = dps.get(DPS_COMMAND_TRANS)
+        if (zone_list := parse_zone_list(report)) is not None:
             self._async_apply_zone_list(zone_list)
+        elif (room_name := parse_room_name(report)) is not None:
+            self._async_apply_room_name(room_name)
+
+    @callback
+    def _async_apply_room_name(self, room_name: RoomName) -> None:
+        room_id, name = room_name.room_id, room_name.name
+        if any(room.target_id == room_id for room in self.rooms):
+            rooms = rename_target(self.rooms, room_id, name)
+        elif room_id not in self._unreachable_room_ids:
+            rooms = [*self.rooms, MapTarget(room_id, name)]
+        else:
+            return
+        if rooms == self.rooms:
+            return
+        _LOGGER.info("Room %s is named %s on the vacuum", room_id, name)
+        self._async_save_rooms(rooms)
+        for listener in list(self._room_listeners):
+            listener()
 
     @callback
     def _async_handle_push_connection(self, connected: bool) -> None:

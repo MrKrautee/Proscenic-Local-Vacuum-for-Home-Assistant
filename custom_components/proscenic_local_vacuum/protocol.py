@@ -12,7 +12,7 @@ with the same 0x15 report. There is no local query for the full room list.
 
 Room naming (v2, 0x24) data:  room_count 01 | room_id | name_length | name (19 bytes)
 The name is UTF-8, zero padded to a fixed 19-byte field. The vacuum confirms with
-a 0x25 report carrying the same data, and also sends 0x25 when a room is renamed
+a 0x25 report carrying the same data, and also pushes 0x25 when a room is renamed
 in the app. It accepts names for room IDs that do not exist.
 
 Saved zone cleaning (v2, 0x4C) data:  00 | zone_count | zone_id (4 bytes) | 00 x5
@@ -43,6 +43,7 @@ FRAME_VERSION_2 = 0x01
 ROOM_CLEAN_COMMAND = 0x14
 ROOM_SELECTION_REPORT = 0x15
 ROOM_NAME_COMMAND = 0x24
+ROOM_NAME_REPORT = 0x25
 ZONE_CLEAN_COMMAND = 0x4C
 ZONE_LIST_COMMAND = 0x3A
 ZONE_LIST_REPORT = 0x3B
@@ -83,6 +84,14 @@ class ZoneList:
 
     prefix: int
     zones: tuple[SavedZone, ...]
+
+
+@dataclass(frozen=True)
+class RoomName:
+    """A room's name from a 0x25 report."""
+
+    room_id: int
+    name: str
 
 
 @dataclass(frozen=True)
@@ -172,6 +181,23 @@ def parse_room_selection(value: object) -> RoomSelection | None:
     if room_count == 0 or len(room_ids) != room_count:
         return None
     return RoomSelection(passes=passes, room_ids=tuple(room_ids))
+
+
+def parse_room_name(value: object) -> RoomName | None:
+    """Decode a 0x25 room name report (v2 frame) with a single room.
+
+    Returns None for anything else, including malformed frames.
+    """
+    body = _frame_body(value)
+    if body is None or body[0] != ROOM_NAME_REPORT:
+        return None
+    if len(body) != 4 + NAME_FIELD_SIZE or body[1] != 1:
+        return None
+    room_id, name_length = body[2], body[3]
+    if not 0 < name_length <= NAME_FIELD_SIZE:
+        return None
+    name = body[4 : 4 + name_length].decode("utf-8", "replace")
+    return RoomName(room_id=room_id, name=name)
 
 
 def parse_zone_list(value: object) -> ZoneList | None:
