@@ -19,7 +19,7 @@ A Home Assistant custom integration for **local control** of Proscenic robot vac
 - 🔁 Cleaning passes (auto/1/2) for the room buttons ([details](#room-cleaning))
 - ✏️ Renaming a room or zone button renames it in the Proscenic app too, and names changed in the app are taken over ([details](#room-and-zone-buttons))
 - #️⃣ Matrix mode switch on models that support it ([details](#matrix-mode))
-- 🗑️ Auto-empty setting of the dock (Off/Lite/Daily/Deep), e.g. off at night ([details](#auto-empty-dock))
+- 🗑️ Auto-empty setting of the dock (Off/Lite/Daily/Deep), e.g. off at night, and an **Empty dust bin** button ([details](#auto-empty-dock))
 - 📊 Cleaning statistics (time, area)
 - 🔧 Consumables monitoring (brushes, filter)
 
@@ -341,6 +341,11 @@ The setting is global. To keep the dock quiet at night, switch it with an automa
 instead of a schedule in the integration, see
 [Quiet dock at night](#quiet-dock-at-night).
 
+The **Empty dust bin** button makes the dock empty the bin right away, like the button in
+the app (DP 38, verified on a Q20 Plus). The vacuum reports `collecting_dust` for about
+20 seconds and turns DP 38 off again. The button is only available while the vacuum sits
+in the dock (charging or charged) and greyed out otherwise.
+
 ## Entities
 
 Entity IDs depend on the name you give the device; the examples below assume the name `Proscenic`.
@@ -357,6 +362,7 @@ Entity IDs depend on the name you give the device; the examples below assume the
 | `select.proscenic_suction_power`       | Suction power (same as the fan speed)    |
 | `select.proscenic_cleaning_passes`     | Passes for the room buttons (auto/1/2)   |
 | `select.proscenic_auto_empty_dust_bin` | Auto-empty of the dock (if supported)    |
+| `button.proscenic_empty_dust_bin`      | Empty the dust bin now (only when docked)|
 | `switch.proscenic_matrix_mode`         | Matrix cleaning pattern (if supported)   |
 
 The vacuum entity also exposes these attributes:
@@ -531,8 +537,6 @@ Ideas for later versions, not implemented yet:
   too, globally like for rooms, so zone buttons and the zone after a room job follow it
   without a separate setting. To test first: whether the zone command already carries a
   pass count (possibly in its trailing bytes) and what the vacuum does with it.
-- **Empty the dust bin now**: a button in the **Configuration** section that makes the
-  dock empty the bin right away, as the app can. The command still has to be captured.
 - **Inclusion in the default HACS repository list.**
 
 ## Contributing
