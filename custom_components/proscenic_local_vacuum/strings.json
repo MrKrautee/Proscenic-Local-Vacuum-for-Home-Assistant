@@ -100,6 +100,9 @@
     "button": {
       "search_rooms": {
         "name": "Search rooms"
+      },
+      "empty_dust_bin": {
+        "name": "Empty dust bin"
       }
     },
     "select": {

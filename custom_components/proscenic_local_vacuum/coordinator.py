@@ -34,6 +34,7 @@ from .const import (
     DEFAULT_PROTOCOL_VERSION,
     DOMAIN,
     DPS_COMMAND_TRANS,
+    DPS_EMPTY_BIN,
     DPS_LOCATION,
     DPS_MATRIX_MODE,
     DPS_MODE_COMMAND,
@@ -605,6 +606,14 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_send_command(
             self._send_single_value, DPS_COMMAND_TRANS, command
         )
+
+    async def async_empty_dust_bin(self) -> None:
+        """Let the dock empty the dust bin now, as the app's button does.
+
+        The vacuum reports collecting_dust while the dock empties the bin and
+        turns DPS 38 off again when done (about 20 seconds).
+        """
+        await self._async_send_command(self._send_single_value, DPS_EMPTY_BIN, True)
 
     async def async_pause(self) -> None:
         """Pause cleaning."""

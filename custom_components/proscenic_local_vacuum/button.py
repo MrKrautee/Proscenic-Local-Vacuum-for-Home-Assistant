@@ -12,7 +12,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import DOMAIN, STATUS_CHARGE_DONE, STATUS_CHARGING
 from .coordinator import ProscenicConfigEntry, ProscenicLocalCoordinator
 from .entity import ProscenicLocalEntity
 from .map_targets import MapTarget
@@ -40,7 +40,10 @@ async def async_setup_entry(
 ) -> None:
     """Set up the room search button and one button per room and saved zone."""
     coordinator = entry.runtime_data
-    buttons: list[ButtonEntity] = [ProscenicSearchRoomsButton(coordinator)]
+    buttons: list[ButtonEntity] = [
+        ProscenicSearchRoomsButton(coordinator),
+        ProscenicEmptyDustBinButton(coordinator),
+    ]
     buttons += [ProscenicRoomButton(coordinator, room) for room in coordinator.rooms]
     buttons += [ProscenicZoneButton(coordinator, zone) for zone in coordinator.zones]
     _remove_stale_buttons(hass, entry, {button.unique_id for button in buttons})
@@ -227,6 +230,34 @@ class ProscenicSearchRoomsButton(ProscenicLocalEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Search for rooms; found rooms get their own buttons."""
         await self.coordinator.async_probe_rooms()
+
+
+class ProscenicEmptyDustBinButton(ProscenicLocalEntity, ButtonEntity):
+    """Makes the dock empty the dust bin right away.
+
+    Only available while the vacuum sits in the dock (charging or charged),
+    like the button in the app; it is greyed out otherwise.
+    """
+
+    _attr_icon = "mdi:delete-empty"
+    _attr_translation_key = "empty_dust_bin"
+
+    def __init__(self, coordinator: ProscenicLocalCoordinator) -> None:
+        """Initialize the button."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.device_id}_empty_dust_bin"
+
+    @property
+    def available(self) -> bool:
+        """Return True while the vacuum is docked and not emptying already."""
+        return super().available and self.coordinator.status in (
+            STATUS_CHARGING,
+            STATUS_CHARGE_DONE,
+        )
+
+    async def async_press(self) -> None:
+        """Empty the dust bin."""
+        await self.coordinator.async_empty_dust_bin()
 
 
 class ProscenicTargetButton(ProscenicLocalEntity, ButtonEntity):
