@@ -85,6 +85,9 @@ CHAIN_POLL_INTERVAL = 2  # seconds
 CHAIN_START_TIMEOUT = timedelta(minutes=1)
 CHAIN_MAX_DURATION = timedelta(hours=1)
 STATUS_POLL_ATTEMPTS = 3
+# Regular polls: one quick retry before the vacuum counts as unavailable.
+POLL_ATTEMPTS = 2
+POLL_RETRY_DELAY = 1.0  # seconds
 FINISHED_STATUSES = (STATUS_GOTO_CHARGE, STATUS_CHARGING, STATUS_CHARGE_DONE)
 
 # LAN rediscovery can take up to SCAN_TIME; avoid hammering the network.
@@ -262,15 +265,24 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return True
 
     async def _async_update_data(self) -> dict[str, Any]:
-        """Fetch data from the vacuum, rediscovering its IP if it moved."""
+        """Fetch data from the vacuum, rediscovering its IP if it moved.
+
+        A failed poll is retried once right away: the vacuum sometimes answers
+        with an unreadable payload, e.g. while another client connects, and
+        should not show as unavailable until the next regular poll for that.
+        """
         async with self._lock:
-            try:
-                data = await self.hass.async_add_executor_job(self._fetch_status)
-            except Exception as err:
-                error: Exception = err
-            else:
-                self._last_host_resolve_attempt = None
-                return self._merge_dps(data)
+            for attempt in range(1, POLL_ATTEMPTS + 1):
+                try:
+                    data = await self.hass.async_add_executor_job(self._fetch_status)
+                except Exception as err:
+                    error: Exception = err
+                    _LOGGER.debug("Status poll %d failed: %s", attempt, err)
+                    if attempt < POLL_ATTEMPTS:
+                        await asyncio.sleep(POLL_RETRY_DELAY)
+                else:
+                    self._last_host_resolve_attempt = None
+                    return self._merge_dps(data)
 
             if await self._async_try_resolve_host():
                 try:
