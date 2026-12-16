@@ -576,22 +576,37 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_set_suction(self, suction: str) -> None:
         """Set suction power level (gentle, normal, strong)."""
-        await self._async_send_command(self._send_single_value, DPS_SUCTION, suction)
+        await self._async_set_setting(DPS_SUCTION, suction)
 
     async def async_set_auto_empty(self, runs: int) -> None:
         """Set after how many cleaning runs the dock empties the bin (0 = off)."""
-        await self._async_send_command(self._send_single_value, DPS_AUTO_EMPTY, runs)
+        await self._async_set_setting(DPS_AUTO_EMPTY, runs)
 
     async def async_set_matrix_mode(self, enabled: bool) -> None:
         """Turn the matrix (criss-cross) cleaning pattern on or off."""
+        await self._async_set_setting(DPS_MATRIX_MODE, enabled)
+
+    async def _async_set_setting(self, dps_id: str, value: Any) -> None:
+        """Write a setting and use the new value right away.
+
+        The refresh after a command is debounced and may come seconds later; a
+        room job started in between (e.g. right after turning on matrix mode)
+        would otherwise still see the old value.
+        """
         await self._async_send_command(
-            self._send_single_value, DPS_MATRIX_MODE, enabled
+            self._send_single_value, dps_id, value, assumed={dps_id: value}
         )
 
     async def _async_send_command(
-        self, send: Callable[..., dict | None], *args: Any
+        self,
+        send: Callable[..., dict | None],
+        *args: Any,
+        assumed: dict[str, Any] | None = None,
     ) -> None:
         """Send a command with retries, then refresh the state.
+
+        Args:
+            assumed: DPS values to apply as soon as the command was accepted.
 
         Raises:
             HomeAssistantError: If every attempt failed.
@@ -625,6 +640,9 @@ class ProscenicLocalCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     f"Failed to send command to vacuum after {MAX_COMMAND_RETRIES} "
                     f"attempts: {last_error}"
                 )
+
+        if assumed:
+            self.async_set_updated_data(self._merge_dps(assumed))
 
         # The refresh takes the lock itself, so it must run after releasing it.
         await asyncio.sleep(1.0)
