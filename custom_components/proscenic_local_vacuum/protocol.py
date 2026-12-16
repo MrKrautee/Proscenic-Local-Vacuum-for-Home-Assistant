@@ -20,6 +20,16 @@ The vacuum confirms with a 0x4D report carrying the same data. The meaning of th
 leading and trailing zero bytes is unknown; they are sent as captured from the app.
 Only a single zone per command has been verified.
 
+Saved zone list (v2, 0x3B report / 0x3A command) data:
+    03 | zone_count | zone...
+    zone: zone_id (4 bytes) | 01 | point_count (2 bytes) | x, y (2 bytes each,
+          signed) per point | 01 | index | 00 ff ff 00 00 00 00 00 |
+          name_length | name (19 bytes)
+The vacuum pushes the 0x3B report when the app opens the map and after every
+zone change; it does not answer a query. Sending 0x3A with the same data replaces
+the whole zone list, which is how a zone is renamed. Zone IDs count up from 1.
+Bytes whose meaning is unknown are kept as received when writing the list back.
+
 This module has no Home Assistant dependencies so it can be unit tested on its own.
 """
 from __future__ import annotations
@@ -34,7 +44,10 @@ ROOM_CLEAN_COMMAND = 0x14
 ROOM_SELECTION_REPORT = 0x15
 ROOM_NAME_COMMAND = 0x24
 ZONE_CLEAN_COMMAND = 0x4C
+ZONE_LIST_COMMAND = 0x3A
+ZONE_LIST_REPORT = 0x3B
 ROOM_NAME_FIELD_SIZE = 19
+NAME_FIELD_SIZE = ROOM_NAME_FIELD_SIZE
 
 _V1_HEADER_SIZE = 3  # AA | length (2 bytes)
 _V2_HEADER_SIZE = 6  # AA 01 | length (4 bytes)
@@ -43,6 +56,33 @@ MAX_BYTE = 0xFF
 MAX_ZONE_ID = 0xFFFFFFFF
 
 _ZONE_TRAILER = bytes(5)
+
+
+_ZONE_ID_SIZE = 4
+_ZONE_POINT_HEADER_SIZE = 3  # 01 | point_count (2 bytes)
+_ZONE_POINT_SIZE = 4
+_ZONE_SETTINGS_SIZE = 10  # 01 | index | 00 ff ff 00 00 00 00 00
+
+
+@dataclass(frozen=True)
+class SavedZone:
+    """A zone from the vacuum's zone list.
+
+    ``settings`` holds the bytes between the zone ID and the name length
+    (shape and unknown flags), kept verbatim so the list can be written back.
+    """
+
+    zone_id: int
+    name: str
+    settings: bytes
+
+
+@dataclass(frozen=True)
+class ZoneList:
+    """The vacuum's saved zones, from a 0x3B report."""
+
+    prefix: int
+    zones: tuple[SavedZone, ...]
 
 
 @dataclass(frozen=True)
@@ -88,18 +128,20 @@ def build_room_name_command(room_id: int, name: str) -> str:
         ValueError: If the room id is out of range or the name is blank.
     """
     _validate_range("room id", room_id, minimum=0, maximum=MAX_BYTE)
-    encoded = _fit_name(name)
-    name_field = encoded.ljust(ROOM_NAME_FIELD_SIZE, b"\0")
-    data = bytes([1, room_id, len(encoded)]) + name_field
+    data = bytes([1, room_id]) + _name_field(_fit_name(name))
     return _encode(build_frame_v2(ROOM_NAME_COMMAND, data))
 
 
 def _fit_name(name: str) -> bytes:
     encoded = name.strip().encode("utf-8")
     if not encoded:
-        raise ValueError("room name must not be blank")
-    shortened = encoded[:ROOM_NAME_FIELD_SIZE]
+        raise ValueError("name must not be blank")
+    shortened = encoded[:NAME_FIELD_SIZE]
     return shortened.decode("utf-8", errors="ignore").encode("utf-8")
+
+
+def _name_field(encoded: bytes) -> bytes:
+    return bytes([len(encoded)]) + encoded.ljust(NAME_FIELD_SIZE, b"\0")
 
 
 def build_zone_clean_command(zone_id: int) -> str:
@@ -130,6 +172,78 @@ def parse_room_selection(value: object) -> RoomSelection | None:
     if room_count == 0 or len(room_ids) != room_count:
         return None
     return RoomSelection(passes=passes, room_ids=tuple(room_ids))
+
+
+def parse_zone_list(value: object) -> ZoneList | None:
+    """Decode a 0x3B zone list report (v2 frame).
+
+    Returns None for anything else, including malformed or truncated lists.
+    """
+    body = _frame_body(value)
+    if body is None or body[0] != ZONE_LIST_REPORT or len(body) < 3:
+        return None
+    prefix, zone_count, data = body[1], body[2], body[3:]
+    zones: list[SavedZone] = []
+    offset = 0
+    for _ in range(zone_count):
+        zone = _parse_zone(data, offset)
+        if zone is None:
+            return None
+        zones.append(zone[0])
+        offset = zone[1]
+    if offset != len(data):
+        return None
+    return ZoneList(prefix=prefix, zones=tuple(zones))
+
+
+def _parse_zone(data: bytes, offset: int) -> tuple[SavedZone, int] | None:
+    """Decode the zone at offset; return it with the offset after it."""
+    points_at = offset + _ZONE_ID_SIZE
+    if len(data) < points_at + _ZONE_POINT_HEADER_SIZE:
+        return None
+    point_count = int.from_bytes(data[points_at + 1 : points_at + 3], "big")
+    name_at = (
+        points_at
+        + _ZONE_POINT_HEADER_SIZE
+        + point_count * _ZONE_POINT_SIZE
+        + _ZONE_SETTINGS_SIZE
+    )
+    end = name_at + 1 + NAME_FIELD_SIZE
+    name_length = data[name_at] if name_at < len(data) else MAX_BYTE
+    if end > len(data) or name_length > NAME_FIELD_SIZE:
+        return None
+    name = data[name_at + 1 : name_at + 1 + name_length].decode("utf-8", "replace")
+    zone = SavedZone(
+        zone_id=int.from_bytes(data[offset:points_at], "big"),
+        name=name,
+        settings=data[points_at:name_at],
+    )
+    return zone, end
+
+
+def build_zone_list_command(zone_list: ZoneList) -> str:
+    """Return the base64 DPS value that replaces the vacuum's zone list."""
+    data = bytes([zone_list.prefix, len(zone_list.zones)])
+    for zone in zone_list.zones:
+        data += zone.zone_id.to_bytes(_ZONE_ID_SIZE, "big") + zone.settings
+        data += _name_field(_fit_name(zone.name))
+    return _encode(build_frame_v2(ZONE_LIST_COMMAND, data))
+
+
+def rename_zone(zone_list: ZoneList, zone_id: int, name: str) -> ZoneList:
+    """Return the zone list with one zone renamed.
+
+    Raises:
+        ValueError: If the zone is not in the list or the name is blank.
+    """
+    if all(zone.zone_id != zone_id for zone in zone_list.zones):
+        raise ValueError(f"zone {zone_id} is not in the vacuum's zone list")
+    fitted = _fit_name(name).decode("utf-8")
+    zones = tuple(
+        SavedZone(zone.zone_id, fitted, zone.settings) if zone.zone_id == zone_id else zone
+        for zone in zone_list.zones
+    )
+    return ZoneList(prefix=zone_list.prefix, zones=zones)
 
 
 def _frame_body(value: object) -> bytes | None:
