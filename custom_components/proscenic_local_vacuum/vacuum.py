@@ -28,6 +28,7 @@ from .const import (
     SERVICE_CLEAN_ZONE,
     STATUS_CHARGE_DONE,
     STATUS_CHARGING,
+    STATUS_COLLECTING_DUST,
     STATUS_GOTO_CHARGE,
     STATUS_PAUSED,
     STATUS_SELECT_ROOM,
@@ -50,6 +51,7 @@ STATUS_TO_ACTIVITY = {
     STATUS_SLEEP: VacuumActivity.IDLE,
     STATUS_CHARGING: VacuumActivity.DOCKED,
     STATUS_CHARGE_DONE: VacuumActivity.DOCKED,
+    STATUS_COLLECTING_DUST: VacuumActivity.DOCKED,
     # STATUS_STANDBY is not mapped - HA doesn't have a standby state
 }
 
